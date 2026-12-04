@@ -1,0 +1,17 @@
+# How GitHub groups changes in a release's generated notes (labels on issues and pull requests).
+changelog:
+  exclude:
+    labels: [ignore-for-release]
+  categories:
+    - title: Security
+      labels: [security]
+    - title: Breaking changes
+      labels: [breaking]
+    - title: New
+      labels: [feature, enhancement]
+    - title: Fixes
+      labels: [bug]
+    - title: Docs
+      labels: [documentation]
+    - title: Other changes
+      labels: ["*"]

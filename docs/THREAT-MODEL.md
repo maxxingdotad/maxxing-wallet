@@ -1,0 +1,124 @@
+# Wallet threat model
+
+What the MAXXING wallet protects you against, and what it doesn't. It covers the web wallet at `wallet.maxxing.ad`
+([`apps/wallet`](../apps/wallet)), its key code ([`packages/core`](../packages/core)) and the SDK sites use to talk to it
+([`packages/sdk`](../packages/sdk)). [Self-custody](SELF-CUSTODY.md) explains the mechanisms in more detail, with links to the code.
+
+We publish this so you can judge the wallet for yourself. If you find a way around anything listed under "Protected", please report
+it: see [SECURITY.md](../SECURITY.md) or [developers.maxxing.ad/security](https://developers.maxxing.ad/security).
+
+## In short
+
+| You are protected against | You are not protected against |
+| --- | --- |
+| MAXXING taking, freezing or restoring your keys | Someone who has your recovery phrase |
+| A website signing something you didn't approve | Malware on your device, or a browser that is already compromised |
+| A website reading your keys, phrase or PIN | Someone who copies your browser's storage and guesses your PIN offline |
+| A leak of MAXXING's servers or database exposing your keys | Losing your phrase and your device at the same time |
+| A changed SDK package on npm going unnoticed | What you approve yourself, including one-tap trading and app permissions you turned on |
+| Someone using your browser after you sign out, without your PIN | A tampered `wallet.maxxing.ad` deployment, for web users (see "The code you run") |
+
+## Keys stay on your device
+
+Your recovery phrase and private keys are created in your browser and never leave it. They are stored encrypted, and decrypted only
+in memory inside the wallet's own page while you use it. MAXXING has no copy and no way to make one.
+
+- **Protected:** a breach of MAXXING's servers, a malicious MAXXING employee, or a court order to MAXXING cannot reveal or move your
+  funds. There is nothing on the server to hand over.
+- **Protected:** websites, including maxxing.ad, run in a different origin from the wallet. They can ask the wallet to sign, but they
+  can't read its storage or memory.
+- **Not protected:** if your device runs malware that reads the screen, the keyboard or the browser's memory, it can steal what you
+  type or see. No web wallet can defend against a compromised device.
+
+## PIN and passkey
+
+The wallet is locked with a 6-digit PIN, and optionally a passkey (Face ID, Touch ID, Windows Hello or a security key). The PIN is
+never stored; it unlocks a key that unlocks your vault. After five wrong PINs you wait, and the wait doubles with each further wrong
+PIN, up to an hour.
+
+- **Protected:** someone who picks up your device after you sign out can't open the wallet without the PIN or passkey, and can't
+  guess quickly in the app.
+- **Not protected, by choice: offline PIN guessing.** Someone who copies your browser's storage (for example from a stolen,
+  unlocked laptop, a backup of your browser profile, or malware) can try all one million PINs on their own computer, where the wait
+  doesn't apply. Each try costs 600,000 rounds of PBKDF2, so this takes real effort, but a short PIN can't make it impossible. We
+  accept this to keep the wallet quick to open. Protect your device and browser profile, and use a passkey as your everyday way in.
+- **Not protected:** a passkey adds a hardware-backed way in, but the PIN copy always remains, so a passkey does not remove the
+  offline-guessing risk above.
+
+## A new device restores from your phrase
+
+Each device keeps its own encrypted copy. To use your wallet on a new device, you enter your recovery phrase there.
+
+- **Protected:** there is no cloud copy of your wallet to steal, phish or subpoena. Signing in with a social account links your
+  **addresses** to your profile; it never stores or restores your keys.
+- **Not protected:** if you lose your recovery phrase and every device that holds the wallet, nobody can restore it, MAXXING
+  included. Write the phrase down and keep it offline before you add funds.
+- **By choice:** the wallet does not sync between devices. Sync would need your keys, or something that unlocks them, to travel
+  between devices; restoring from the phrase keeps them on each device.
+
+## Every signature is approved
+
+By default, every signing request opens the wallet's approval screen. It shows who is asking, the network, the amounts, the highest
+possible fee, and warnings such as unlimited token approvals. What is signed is exactly what was shown, and a request the screen
+can't show faithfully is refused.
+
+- **Protected:** a website can't sign on your behalf, change the amount after you approve, or hide what a request does behind a
+  screen that shows something else.
+- **Not protected:** you can still approve something harmful, such as a scam token approval. Read the screen before you approve,
+  and check the website address.
+- **Not protected:** previews and balances come from MAXXING's read-only RPC relay. A wrong answer there could show a wrong preview,
+  but can't sign anything; the request itself is always decoded on your device.
+
+## One-tap trading has limits
+
+One-tap trading lets maxxing.ad's trades be signed without a prompt. It is off by default, can be turned on only from the wallet's
+own screen with your PIN, and only for maxxing.ad, never for other sites.
+
+- **Limited in time:** you choose 1 hour, 24 hours or 7 days, never longer. After that every request asks again.
+- **Limited in money:** a daily limit in dollar coins (USDC, USDT, USDG): $500 unless you pick $100, $2,000 or $10,000. A request
+  that would pass the limit in any 24 hours, or that allows an unlimited amount, asks you as usual.
+- **Not protected:** while one-tap is on, maxxing.ad's code can sign within those limits without asking. If maxxing.ad itself were
+  compromised during that time, it could trade within those limits. Turn one-tap off with one tap when you don't need it.
+
+## App permissions ("session keys") have limits
+
+A connected app may ask once to have some of its transactions signed without a prompt. The key never leaves the wallet; the wallet
+checks every request against the permission and asks as usual for anything outside it.
+
+- **Limited:** only the networks and addresses the permission names, at most a set amount per transaction and in total (network fee
+  included), optionally plain transfers of named tokens within their own amounts, and for at most 7 days. Turning it off or
+  disconnecting the app ends it at once.
+- **Never covered, always asked:** token approvals and allowances (including Permit2 and setApprovalForAll), typed data such as
+  permits, messages, Solana, deploying new code, and any transaction whose cost can't be bounded.
+- **Not protected:** within the limits you accepted, the app can spend without asking. A signature the app never sends still counts
+  against the limit.
+
+## What the server can and can't see
+
+**MAXXING's servers can see:** your public addresses; the signatures you send to sign in, and what you sign in to; which apps you
+connect to and when you sign with them (as counts for each app's developer); transactions you ask to preview, through the read-only
+RPC relay; and, if you use social sign-in, which social account you linked to which addresses. Everything on a public blockchain is
+public to everyone, MAXXING included.
+
+**MAXXING's servers can't see:** your recovery phrase, private keys, PIN, passkey secret or encrypted vault. None of them is ever
+sent. The wallet's tests fail if any request carries them.
+
+## The code you run
+
+`wallet.maxxing.ad` is a website, so your browser runs the code MAXXING serves each time you open it.
+
+- **Protected:** the source is public in this repository, its CI prints the file hashes of every build, each build publishes the
+  list of sites it treats as maxxing.ad, and the pages' Content-Security-Policy limits who they can talk to. You can rebuild and compare (see
+  [Self-custody](SELF-CUSTODY.md#how-to-check-it-yourself)).
+- **Protected:** every `@maxxing/wallet-sdk` release on npm carries provenance linking it to the public commit and workflow that
+  built it. `npm audit signatures` checks it. A package changed after it was built would fail that check.
+- **Not protected:** a web user trusts each deployed version as it loads. If MAXXING's hosting were compromised, a changed page could
+  reach users before anyone compared the hashes.
+- **Not protected:** the packages the wallet depends on (such as the cryptography libraries) are part of what you trust. They are
+  pinned to exact versions by the lockfile, so a new version never arrives unnoticed.
+
+## Outside this model
+
+- **Phishing.** A fake site that looks like MAXXING can ask you to type your phrase. MAXXING never asks for it. On the web, the wallet
+  only runs at `wallet.maxxing.ad`.
+- **Other wallets.** If you connect a different wallet to maxxing.ad, that wallet's own security applies.

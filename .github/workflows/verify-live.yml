@@ -1,0 +1,46 @@
+# Every hour: does https://wallet.maxxing.ad serve exactly a released build? It reads the site's build-manifest.json for the version,
+# downloads that release's SHA256SUMS (tag wallet-v<version>), fetches every file from the live site and compares the hashes.
+# The run fails, and GitHub says so, when a single byte differs. MAXXING's own monitoring runs the same check and alerts the team.
+name: Verify live wallet
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Wallet address to check"
+        default: "https://wallet.maxxing.ad"
+      tag:
+        description: "Release to compare with (empty: the version the site names)"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      # Each action is pinned to the commit behind its version tag.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @maxxing/wallet-frame...
+      - name: Compare the live site with its release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          URL: ${{ inputs.url || 'https://wallet.maxxing.ad' }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -o pipefail
+          pnpm --filter @maxxing/wallet-frame exec tsx scripts/verify-build.ts live "$URL" ${TAG:+--tag "$TAG"} | tee "$RUNNER_TEMP/result.txt"
+      - name: Summary
+        if: always()
+        run: |
+          { echo '```'; cat "$RUNNER_TEMP/result.txt" 2>/dev/null || echo "No result"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,41 @@
+{
+  "name": "@maxxing/wallet-frame",
+  "private": true,
+  "version": "1.0.0",
+  "description": "The MAXXING wallet window at wallet.maxxing.ad: the pages that hold your wallet, ask for your PIN and show every request before you sign.",
+  "license": "BUSL-1.1",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/maxxingdotad/maxxing-wallet.git",
+    "directory": "apps/wallet"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host localhost",
+    "build": "tsc --noEmit && tsc -p tsconfig.hosting.json && vite build",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.hosting.json",
+    "test": "tsx --test tests/*.test.ts",
+    "hosting:sync": "tsx hosting.ts --sync",
+    "verify:sums": "tsx scripts/verify-build.ts sums dist",
+    "verify:check": "tsx scripts/verify-build.ts check dist",
+    "verify:live": "tsx scripts/verify-build.ts live",
+    "verify:stamp": "tsx scripts/verify-build.ts stamp dist"
+  },
+  "dependencies": {
+    "@maxxing/wallet-core": "workspace:*",
+    "@maxxing/wallet-sdk": "workspace:*",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "uqr": "0.1.2",
+    "viem": "2.37.3"
+  },
+  "devDependencies": {
+    "@types/react": "19.1.13",
+    "@types/react-dom": "19.1.9",
+    "fake-indexeddb": "6.2.5",
+    "tsx": "4.20.5",
+    "typescript": "5.9.2",
+    "vite": "7.1.5",
+    "@types/node": "22.15.0"
+  }
+}

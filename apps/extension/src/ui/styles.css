@@ -1,0 +1,903 @@
+/* MAXXING Wallet extension. The same stone palette, type and glass as maxxing.ad and the MAXXING mobile app. */
+@font-face {
+  font-family: Inter;
+  src: url("/fonts/Inter.var.woff2") format("woff2-variations"), url("/fonts/Inter.var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  /* Pure black, quiet surfaces, hairlines, white for the one thing to press. */
+  --bg: #000000;
+  --surface-1: #0C0C0E;
+  --surface-2: #151518;
+  --surface-3: #1F1F23;
+  --text: #FFFFFF;
+  --text-2: #C9CACF;
+  --muted: #8B8D94;
+  --dim: #63656C;
+  --line: rgb(255 255 255 / .07);
+  --line-strong: rgb(255 255 255 / .11);
+  --accent: #FFFFFF;
+  --accent-soft: rgb(255 255 255 / .06);
+  --accent-line: rgb(255 255 255 / .24);
+  --ink: #0B0B0D;
+  --positive: #3CB07A;
+  --positive-soft: rgb(60 176 122 / .14);
+  --negative: #E15D55;
+  --negative-soft: rgb(225 93 85 / .14);
+  --warning: #D4B15A;
+  --warning-soft: rgb(212 177 90 / .16);
+  --signal: #A36AFF;
+  --radius-control: 14px;
+  --radius-card: 18px;
+  --radius-modal: 24px;
+  --font: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --spring: cubic-bezier(.34, 1.56, .64, 1);
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); -webkit-font-smoothing: antialiased; font-feature-settings: "tnum" 0, "cv11" 1; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; background: none; padding: 0; }
+button:disabled { cursor: default; opacity: .45; }
+:focus-visible { outline: 2px solid rgb(255 255 255 / .55); outline-offset: 2px; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ── The popup frame ────────────────────────────────────────────────────────────────────────────────────────────────── */
+.popup { position: relative; width: 360px; height: 600px; overflow: hidden; display: flex; flex-direction: column; background: var(--bg); isolation: isolate; }
+.popup.full { width: 100%; height: 100vh; max-width: 420px; margin: 0 auto; border-inline: 1px solid var(--line); }
+/* The side panel fills its column; a full tab keeps the phone width, centred, like the mobile app on a big screen. */
+body[data-mode="panel"] .popup { width: 100%; height: 100vh; }
+body[data-mode="tab"] .popup { width: 100%; max-width: 440px; height: 100vh; margin: 0 auto; border-inline: 1px solid var(--line); }
+body[data-mode="tab"] { background: radial-gradient(80% 60% at 50% 0%, rgb(163 106 255 / .08), transparent 70%), var(--bg); }
+.spinning { animation: spin .9s linear infinite; }
+.scroll { flex: 1; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; padding: 0 16px 96px; }
+.scroll::-webkit-scrollbar { display: none; }
+/* Barely there: a faint violet low in the frame, so black isn't flat. */
+.backdrop { position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: radial-gradient(120% 45% at 50% 115%, rgb(163 106 255 / .07), transparent 60%); }
+
+/* ── Header: account pill and network chip ───────────────────────────────────────────────────────────────────────────── */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 56px; padding: 0 12px 0 10px; flex-shrink: 0; }
+.account-pill { display: flex; align-items: center; gap: 8px; min-width: 0; height: 40px; padding: 0 10px 0 4px; border-radius: 999px; transition: background .2s var(--ease); }
+.account-pill:hover { background: var(--surface-2); }
+.account-pill b { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
+.account-pill svg { color: var(--muted); flex-shrink: 0; }
+.avatar { width: 32px; height: 32px; border-radius: 999px; display: grid; place-items: center; flex-shrink: 0; font-size: 13px; font-weight: 700; color: var(--ink); position: relative; overflow: hidden; }
+.avatar::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16); background: radial-gradient(70% 70% at 30% 25%, rgb(255 255 255 / .35), transparent 60%); }
+.avatar.lg { width: 44px; height: 44px; font-size: 16px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.chip img, .chip .dot { width: 16px; height: 16px; border-radius: 999px; }
+.icon-btn { width: 36px; height: 36px; border-radius: 999px; display: grid; place-items: center; color: var(--text-2); transition: background .2s var(--ease), color .2s; }
+.icon-btn:hover { background: var(--surface-2); color: var(--text); }
+.top-right { display: flex; align-items: center; gap: 4px; }
+
+/* ── The orbit: one balance, every chain on its ring ─────────────────────────────────────────────────────────────────── */
+/* The balance stands alone: one big number, no ring around it. */
+.orbit { position: relative; height: 150px; margin: 2px -16px 0; display: grid; place-items: center; }
+.orbit svg.ring { display: none; }
+.orbit .ring-path { fill: none; stroke: url(#ring-gradient); stroke-width: 1.2; }
+.orbit .ring-ghost { fill: none; stroke: var(--line); stroke-width: 1; }
+.orbit .planet { transform-box: fill-box; transform-origin: center; }
+.orbit-center { position: relative; text-align: center; z-index: 1; }
+.orbit-center small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: .01em; }
+.balance { font-size: 52px; font-weight: 650; letter-spacing: -.045em; line-height: 1.05; margin: 6px 0 8px; font-variant-numeric: tabular-nums; }
+.balance .cents { color: rgb(255 255 255 / .38); font-size: inherit; }
+.delta { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 999px; }
+.delta.up { color: var(--positive); background: var(--positive-soft); }
+.delta.down { color: var(--negative); background: var(--negative-soft); }
+.spin { animation: orbit-spin 60s linear infinite; transform-origin: 50% 50%; transform-box: view-box; }
+@keyframes orbit-spin { to { transform: rotate(360deg); } }
+
+/* ── Actions ─────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+/* Round buttons with a label under them: Send is white (the main action), the rest are quiet. */
+.actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin: 4px 0 18px; }
+.action { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 4px 0; font-size: 12px; font-weight: 500; color: var(--text-2); transition: transform .16s var(--ease), color .2s; }
+.action:hover { color: var(--text); }
+.action:active { transform: scale(.94); }
+.action i { width: 48px; height: 48px; border-radius: 999px; display: grid; place-items: center; background: var(--surface-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); transition: background .2s; }
+.action:hover i { background: var(--surface-3); }
+.action:first-child i { background: #fff; color: var(--ink); box-shadow: none; }
+
+/* ── Cards and rows ──────────────────────────────────────────────────────────────────────────────────────────────────── */
+.section-head { display: flex; align-items: center; justify-content: space-between; margin: 14px 2px 8px; }.section-head h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-2); letter-spacing: .01em; }
+.section-head button { font-size: 12px; font-weight: 600; color: var(--muted); }
+.stale-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -2px 2px 8px; padding: 7px 10px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.stale-note .link-btn { font-size: 12px; }
+.card { border-radius: var(--radius-card); background: var(--surface-1); border: 1px solid var(--line); }
+.rows { display: flex; flex-direction: column; }
+.row { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 10px 12px; border-bottom: 1px solid var(--line); transition: background .18s; }
+.row:last-child { border-bottom: 0; }
+.row:hover { background: rgb(255 255 255 / .025); }
+.row .main { flex: 1; min-width: 0; }
+.row .main b { display: block; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .main small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .end { text-align: right; font-variant-numeric: tabular-nums; }
+.row .end b { display: block; font-size: 14px; font-weight: 600; }
+.row .end small { display: block; font-size: 12px; margin-top: 2px; color: var(--muted); }
+.up-text { color: var(--positive) !important; }
+.down-text { color: var(--negative) !important; }
+.token { position: relative; width: 38px; height: 38px; flex-shrink: 0; }
+.token > .logo { width: 38px; height: 38px; border-radius: 999px; object-fit: cover; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: var(--surface-3); color: var(--text); }
+.token > .badge { position: absolute; right: -3px; bottom: -3px; width: 17px; height: 17px; border-radius: 999px; border: 2px solid var(--surface-1); object-fit: cover; background: var(--surface-3); display: grid; place-items: center; font-size: 8px; font-weight: 800; }
+
+/* The "one balance" promise: fees from what you hold. */
+.gasless { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-card); background: linear-gradient(100deg, rgb(163 106 255 / .14), rgb(232 228 220 / .05)); border: 1px solid rgb(163 106 255 / .22); font-size: 12px; color: var(--text-2); line-height: 1.4; }
+.gasless b { color: var(--text); font-weight: 600; }
+.gasless svg { color: #C9A8FF; flex-shrink: 0; }
+
+/* ── The dock (same glass as the mobile app) ─────────────────────────────────────────────────────────────────────────── */
+.dock { position: absolute; left: 16px; right: 16px; bottom: 12px; height: 58px; display: grid; grid-template-columns: repeat(4, 1fr); align-items: center; padding: 0 6px; border-radius: 999px;
+  background: rgb(18 18 21 / .78); backdrop-filter: blur(18px) saturate(1.3); -webkit-backdrop-filter: blur(18px) saturate(1.3); box-shadow: 0 12px 30px rgb(0 0 0 / .6), inset 0 0 0 1px rgb(255 255 255 / .07); overflow: hidden; }
+.tab { position: relative; height: 44px; margin: 0 4px; border-radius: 999px; display: grid; place-items: center; color: var(--muted); transition: color .2s, background .3s var(--ease); }
+.tab.on { color: var(--text); background: rgb(255 255 255 / .09); }
+.tab img { width: 26px; height: 26px; object-fit: contain; filter: grayscale(1) brightness(1.4); opacity: .75; transition: filter .3s, opacity .3s; }
+.tab.on img { filter: none; opacity: 1; }
+
+/* ── Buttons ─────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+/* Pills: white for the one thing to do, dark for the other. */
+.btn { width: 100%; height: 48px; border-radius: 999px; font-size: 15px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 8px; transition: transform .14s var(--ease), filter .2s, background .2s; }
+.btn:active { transform: scale(.98); }
+.btn.primary { background: #fff; color: var(--ink); }
+.btn.primary:hover { filter: brightness(.94); }
+.btn.secondary { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); }
+.btn.secondary:hover { background: var(--surface-3); }
+.btn.ghost { color: var(--text-2); }
+.btn.danger { background: var(--negative); color: #fff; }
+.btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.footer { flex-shrink: 0; padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 8px; background: linear-gradient(to top, var(--bg) 70%, transparent); }
+
+/* ── Sheets and pages ────────────────────────────────────────────────────────────────────────────────────────────────── */
+/* A small title, centred over the page; back on the left and any action on the right stay where hands expect them. */
+.page-head { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 54px; padding: 0 10px; flex-shrink: 0; }
+.page-head h1 { position: absolute; left: 56px; right: 56px; margin: 0; text-align: center; font-size: 15px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.page-head > :last-child:not(h1) { margin-left: auto; }
+.scrim { position: absolute; inset: 0; background: rgb(0 0 0 / .72); backdrop-filter: blur(3px); animation: fade .2s var(--ease); z-index: 5; }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; max-height: 86%; display: flex; flex-direction: column; border-radius: 24px 24px 0 0; background: var(--surface-1); box-shadow: 0 -20px 50px rgb(0 0 0 / .6), inset 0 1px 0 rgb(255 255 255 / .08); animation: rise .32s var(--ease); }
+.sheet .grab { width: 36px; height: 4px; border-radius: 99px; background: var(--line-strong); margin: 8px auto 2px; }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px 10px; }
+.sheet-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+@keyframes fade { from { opacity: 0; } }
+@keyframes rise { from { transform: translateY(40px); opacity: 0; } }
+
+/* ── Swap ────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+.swap-card { padding: 12px 14px; border-radius: 14px; background: var(--surface-1); border: 1px solid var(--line); }
+.swap-card label { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); font-weight: 500; }
+.swap-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+.swap-amount { font-size: 28px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.swap-asset { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px 0 4px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-weight: 600; font-size: 14px; flex-shrink: 0; }
+.swap-asset .token, .swap-asset .token > .logo { width: 30px; height: 30px; }
+.swap-asset .token > .badge { width: 14px; height: 14px; }
+.swap-flip { position: relative; height: 8px; display: grid; place-items: center; z-index: 1; }
+.swap-flip button { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; background: var(--surface-3); border: 3px solid var(--bg); color: var(--text); transition: transform .3s var(--spring); }
+.swap-flip button:hover { transform: rotate(180deg); }
+.route { display: flex; align-items: center; gap: 6px; padding: 10px 12px; font-size: 12px; color: var(--text-2); overflow: hidden; }
+.route .hop { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 999px; background: var(--surface-2); white-space: nowrap; }
+.route .line { flex: 1; min-width: 12px; height: 1px; background: repeating-linear-gradient(90deg, var(--line-strong) 0 4px, transparent 4px 8px); position: relative; overflow: hidden; }
+.route .line::after { content: ""; position: absolute; inset: 0; width: 30%; background: linear-gradient(90deg, transparent, rgb(163 106 255 / .9), transparent); animation: travel 1.8s linear infinite; }
+@keyframes travel { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.facts { display: flex; flex-direction: column; padding: 4px 12px; }
+.fact { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; font-size: 13px; border-bottom: 1px solid var(--line); }
+.fact:last-child { border-bottom: 0; }
+.fact span { color: var(--muted); }
+.fact b { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.fee-token { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px 2px 3px; border-radius: 999px; background: rgb(163 106 255 / .14); color: #D9C4FF; font-size: 12px; font-weight: 600; }
+.fee-token img, .fee-token .logo { width: 16px; height: 16px; border-radius: 999px; }
+
+/* ── Approvals ───────────────────────────────────────────────────────────────────────────────────────────────────────── */
+.site { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
+.site .favicon { width: 36px; height: 36px; border-radius: 10px; background: var(--surface-3); display: grid; place-items: center; font-weight: 700; flex-shrink: 0; }
+.site b { display: block; font-size: 14px; }
+.site small { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.verified { color: var(--positive); }
+.review-flag { color: var(--warning); }
+.score { margin-left: auto; position: relative; width: 46px; height: 46px; flex-shrink: 0; }
+.score svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.score .track { fill: none; stroke: var(--surface-3); stroke-width: 4; }
+.score .value { fill: none; stroke-width: 4; stroke-linecap: round; transition: stroke-dashoffset 1s var(--ease); }
+.score span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+/* A network's mark with a square logo (Base) gets soft corners; as a small badge on a token it is a circle like the rest. */
+.chain-logo { border-radius: 28%; overflow: hidden; }
+.token > .badge, .asset-badge, .asset-badge .chain-logo, .token > .badge .chain-logo { border-radius: 999px; overflow: hidden; }
+.badge-logo .chain-logo, .asset-badge .chain-logo { clip-path: circle(50%); }
+/* The backup reminder on Home: one compact row, so the tokens stay in view. */
+.nudge { display: flex; align-items: center; gap: 10px; width: 100%; margin-bottom: 10px; padding: 9px 10px 9px 12px; border-radius: 14px; text-align: left;
+  background: var(--warning-soft); box-shadow: inset 0 0 0 1px rgb(212 177 90 / .3); color: #E8D59F; font-size: 12.5px; line-height: 1.35; transition: transform .14s var(--ease), background .2s; }
+.nudge:active { transform: scale(.985); }
+.nudge svg:first-child { color: var(--warning); flex-shrink: 0; }
+.nudge b { display: block; color: var(--warning); font-weight: 650; }
+.nudge > span { flex: 1; min-width: 0; }
+.nudge > i { font-style: normal; flex-shrink: 0; padding: 5px 10px; border-radius: 999px; background: var(--warning); color: #1a1405; font-size: 11.5px; font-weight: 700; }
+/* An amount typed in dollars or in the token: the unit sits beside the number, and the line under it (the same amount in the
+   other unit, with a swap icon) switches which one is typed. */
+.amount-box { display: flex; align-items: baseline; gap: 6px; padding: 8px 14px; border-radius: 14px; border: 1px solid var(--line-strong); background: var(--surface-1); transition: border-color .2s, box-shadow .2s; cursor: text; }
+.amount-box:focus-within { border-color: rgb(255 255 255 / .4); box-shadow: 0 0 0 3px rgb(255 255 255 / .06); }
+.amount-box .amount-input { flex: 1; min-width: 0; width: 0; padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; border-radius: 0; }
+.amount-unit { font-size: 30px; font-weight: 650; letter-spacing: -.02em; color: var(--text); }
+.amount-unit.end { font-size: 15px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
+.unit-switch { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px 0 6px; margin-left: -6px; border-radius: 999px; color: var(--text-2); font-size: 12px; font-weight: 500; transition: background .15s var(--ease), transform .14s var(--ease); }
+.unit-switch:hover { background: var(--surface-2); color: #fff; }
+.unit-switch:active { transform: scale(.96); }
+.unit-switch svg { color: var(--muted); transition: transform .3s var(--spring); }
+.unit-switch:active svg { transform: rotate(180deg); }
+.swap-dollar { flex-shrink: 0; margin-right: -6px; }
+.form-facts { padding: 2px 12px; }
+.form-facts .fact { padding: 9px 0; font-size: 12.5px; }
+.form-facts .fact:last-child { border-bottom: 0; }
+.form-facts em, .swap-facts em { font-style: normal; color: var(--muted); font-weight: 500; }
+.form-facts .dash { font-style: normal; color: var(--dim); }
+/* An empty list: a quiet mark, one line, one sentence, in the middle of the space. */
+.blank { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 64px 28px 0; color: var(--muted); animation: row-in .5s var(--ease) both; }
+.blank-mark { width: 56px; height: 56px; margin-bottom: 8px; border-radius: 20px; display: grid; place-items: center; color: var(--text-2); background: var(--surface-1); box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), inset 0 0 0 1px var(--line); }
+.blank b { color: var(--text); font-size: 15px; font-weight: 600; }
+.blank p { margin: 0; max-width: 250px; font-size: 13px; line-height: 1.45; }
+/* ── Motion, one set of rules for every screen ───────────────────────────────────────────────────────────────────────────
+   Lists arrive row by row (a short cascade, the first eight rows only), sheets come up with a little spring, a main button
+   that becomes pressable says so once, and values that change slide in. Everything here is off under reduced motion. */
+.rows > *, .asset-list > *, .choice-list > *, .stack > .card, .stack > .set-group { animation: row-in .42s var(--ease) both; }
+.rows > :nth-child(1), .asset-list > :nth-child(1), .choice-list > :nth-child(1) { animation-delay: 20ms; }
+.rows > :nth-child(2), .asset-list > :nth-child(2), .choice-list > :nth-child(2) { animation-delay: 55ms; }
+.rows > :nth-child(3), .asset-list > :nth-child(3), .choice-list > :nth-child(3) { animation-delay: 90ms; }
+.rows > :nth-child(4), .asset-list > :nth-child(4), .choice-list > :nth-child(4) { animation-delay: 125ms; }
+.rows > :nth-child(5), .asset-list > :nth-child(5), .choice-list > :nth-child(5) { animation-delay: 160ms; }
+.rows > :nth-child(6), .asset-list > :nth-child(6), .choice-list > :nth-child(6) { animation-delay: 195ms; }
+.rows > :nth-child(7), .asset-list > :nth-child(7), .choice-list > :nth-child(7) { animation-delay: 230ms; }
+.rows > :nth-child(n+8), .asset-list > :nth-child(n+8), .choice-list > :nth-child(n+8) { animation-delay: 260ms; }
+@keyframes row-in { from { opacity: 0; transform: translateY(10px); } }
+.sheet { animation: sheet-up .46s cubic-bezier(.22, 1.18, .36, 1) both; }
+@keyframes sheet-up { from { transform: translateY(100%); } }
+.page-head { animation: fade .3s var(--ease) both; }
+/* The main button, the moment it can be pressed: one soft ring. */
+.btn.primary:not(:disabled) { animation: ready .7s var(--ease); }
+.btn.primary:disabled { animation: none; }
+@keyframes ready { 0% { transform: scale(.975); box-shadow: 0 0 0 0 rgb(255 255 255 / .35); } 60% { box-shadow: 0 0 0 10px rgb(255 255 255 / 0); } 100% { transform: none; box-shadow: 0 0 0 0 rgb(255 255 255 / 0); } }
+/* Round action buttons and chips lift under the pointer. */
+.action > :first-child { transition: transform .3s var(--spring), background .2s; }
+.action:hover > :first-child { transform: translateY(-2px); }
+.icon-btn:active, .chip:active { transform: scale(.92); }
+.icon-btn, .chip { transition: transform .16s var(--ease), background .2s var(--ease), color .2s; }
+@media (prefers-reduced-motion: reduce) {
+  .rows > *, .asset-list > *, .choice-list > *, .stack > .card, .stack > .set-group, .sheet, .page-head, .btn.primary:not(:disabled) { animation: none; }
+  .action:hover > :first-child { transform: none; }
+}
+/* Anything that scrolls inside a sheet or box: a thin quiet bar, never the system's. Dropdowns: our own chevron. */
+* { scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .16) transparent; }
+.sheet, .sheet * { scrollbar-width: none; }
+select { appearance: none; -webkit-appearance: none; padding-right: 30px !important; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%239A9AA3' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important; background-position: right 10px center !important; }
+/* Pressing a row gives a little, like the buttons do. */
+.set-row, .asset-row, .row[type="button"], button.row, .asset-field, .asset-chip { transition: transform .14s var(--ease), background .15s var(--ease); }
+.set-row:active, .asset-row:active, button.row:active, .asset-field:active, .asset-chip:active { transform: scale(.985); }
+@media (prefers-reduced-motion: reduce) { .set-row:active, .asset-row:active, button.row:active, .asset-field:active, .asset-chip:active, .btn:active, .action:active { transform: none; } }
+/* A site's request (approve.tsx): who asks on top, one centred title, then the facts and buttons on the glowing panel. */
+.ask-site { flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 14px 16px 0; text-align: center; }
+.ask-site-chip { display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; max-width: 100%; padding: 6px 10px 6px 6px; border-radius: 999px;
+  background: var(--surface-1); box-shadow: inset 0 1px 0 rgb(255 255 255 / .07), inset 0 0 0 1px var(--line); }
+.ask-site-chip .favicon { width: 26px; height: 26px; border-radius: 999px; background: var(--surface-3); display: grid; place-items: center; font-size: 12px; font-weight: 700; flex-shrink: 0; }
+.ask-site-chip b { font-size: 14px; font-weight: 650; overflow-wrap: anywhere; min-width: 0; }
+.ask-site small { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.ask-tag { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 650; white-space: nowrap; }
+.ask-tag.good { background: var(--positive-soft); color: var(--positive); }
+.ask-tag.warn { background: var(--warning-soft); color: var(--warning); }
+.ask-hero { min-height: 190px; }
+.ask-mark { width: 60px; height: 60px; border-radius: 20px; display: grid; place-items: center; color: #fff; background: var(--surface-2);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .12), inset 0 0 0 1px var(--line-strong), 0 12px 30px rgb(0 0 0 / .5); }
+.ask-title { font-size: 21px; font-weight: 650; letter-spacing: -.02em; margin: 14px 2px 4px; line-height: 1.2; }
+.ask-sub { margin: 0 2px 12px; font-size: 13px; color: var(--muted); line-height: 1.45; }
+.ask-hero .ask-title { font-size: 24px; letter-spacing: -.025em; margin: 16px 0 0; line-height: 1.15; overflow-wrap: anywhere; max-width: 100%; }
+.ask-hero .ask-sub { margin: 8px 0 0; max-width: 290px; }
+.ask-action { display: block; color: var(--text-2); font-weight: 550; }
+.ask-note { margin: 2px 2px 0; font-size: 13px; color: var(--text-2); text-align: center; }
+.confirm-panel .btn-row { margin-top: 10px; }
+.confirm-panel .btn-row .hold-btn { margin-top: 0; }
+.confirm-rows span { display: inline-flex; align-items: center; gap: 6px; }
+.confirm-rows b { overflow-wrap: anywhere; min-width: 0; }
+.confirm-rows b.addr, .fact b.addr { max-width: 196px; font: 500 11.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; word-break: break-all; color: var(--text-2); }
+.change { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.change:last-child { border-bottom: 0; }
+.change .amount { margin-left: auto; font-weight: 650; font-size: 15px; font-variant-numeric: tabular-nums; }
+.alert { display: flex; gap: 10px; padding: 10px 12px; border-radius: var(--radius-card); font-size: 13px; line-height: 1.45; }
+.alert svg { flex-shrink: 0; margin-top: 1px; }
+.alert b { font-weight: 650; }
+.alert.danger { background: var(--negative-soft); border: 1px solid rgb(225 93 85 / .3); color: #F3B5B0; }
+.alert.danger b, .alert.danger svg { color: var(--negative); }
+.alert.warn { background: var(--warning-soft); border: 1px solid rgb(212 177 90 / .3); color: #E8D59F; }
+.alert.warn b, .alert.warn svg { color: var(--warning); }
+.unlimited { display: inline-block; padding: 1px 7px; margin: 0 2px; border-radius: 6px; background: var(--negative); color: #fff; font-weight: 700; font-size: 12px; letter-spacing: .02em; animation: pulse-red 2s ease-in-out infinite; }
+@keyframes pulse-red { 50% { box-shadow: 0 0 0 4px rgb(225 93 85 / .2); } }
+
+/* ── Danger zone: exporting a key ────────────────────────────────────────────────────────────────────────────────────── */
+.danger-mark { width: 64px; height: 64px; margin: 18px auto 10px; border-radius: 20px; display: grid; place-items: center; background: var(--negative-soft); color: var(--negative); box-shadow: 0 0 0 8px rgb(225 93 85 / .06); }
+.center-title { text-align: center; font-size: 21px; font-weight: 650; letter-spacing: -.02em; margin: 0 0 6px; }
+.center-sub { text-align: center; font-size: 13px; color: var(--muted); margin: 0 12px 16px; line-height: 1.5; }
+.checks { display: flex; flex-direction: column; gap: 8px; }
+.check { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border-radius: var(--radius-card); background: var(--surface-1); border: 1px solid var(--line); font-size: 13px; line-height: 1.45; color: var(--text-2); text-align: left; transition: border-color .2s, background .2s; }
+.check .box { width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--line-strong); display: grid; place-items: center; flex-shrink: 0; margin-top: 1px; transition: background .2s, border-color .2s; }
+.check.on { border-color: var(--accent-line); background: var(--accent-soft); color: var(--text); }
+.check.on .box { background: var(--accent); border-color: var(--accent); color: var(--ink); }
+.hold { position: relative; overflow: hidden; }
+.hold .fill { position: absolute; inset: 0; background: linear-gradient(90deg, rgb(163 106 255 / .55), rgb(63 213 245 / .55)); transform-origin: left; transform: scaleX(var(--held, 0)); transition: transform .1s linear; }
+.hold span { position: relative; }
+.phrase { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 10px; border-radius: 14px; background: var(--surface-1); border: 1px solid var(--line); }
+.phrase li { list-style: none; display: flex; align-items: baseline; gap: 6px; padding: 8px 8px; border-radius: 9px; background: var(--surface-2); font-size: 13px; font-weight: 600; }
+.phrase li small { color: var(--dim); font-size: 10px; font-weight: 600; min-width: 13px; }
+.phrase.blurred li { filter: blur(6px); }
+.phrase .veil { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 14px; background: rgb(20 21 24 / .4); }
+.timer { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; color: var(--warning); margin-top: 10px; }
+.steps { display: flex; gap: 6px; justify-content: center; margin: 4px 0 2px; }
+.steps i { width: 18px; height: 4px; border-radius: 99px; background: var(--surface-3); transition: background .3s, width .3s var(--ease); }
+.steps i.on { background: var(--accent); width: 28px; }
+.steps i.done { background: var(--accent-line); }
+
+/* ── Phishing ────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+.blocked { background: radial-gradient(120% 70% at 50% 0%, rgb(225 93 85 / .28), transparent 60%), var(--bg); }
+.blocked .danger-mark { width: 84px; height: 84px; border-radius: 26px; animation: alarm 2.4s ease-in-out infinite; }
+@keyframes alarm { 50% { box-shadow: 0 0 0 16px rgb(225 93 85 / .08); } }
+.url { margin: 0 auto 14px; padding: 8px 12px; border-radius: 10px; background: var(--surface-1); border: 1px solid rgb(225 93 85 / .35); font: 13px/1.4 ui-monospace, Menlo, monospace; color: var(--text-2); width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
+.url mark { background: none; color: var(--negative); font-weight: 700; }
+
+/* ── Brand screens (Welcome, lock): the wordmark, one line, the buttons or the field, and the cap cropped by the bottom edge ── */
+.brand-screen { background: #000; }
+.brand-body { position: relative; z-index: 2; flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 0 22px 180px; }
+.brand-mark { margin: 0 0 14px; text-align: center; display: flex; flex-direction: column; align-items: center; animation: copy-in .6s .1s var(--ease) both; }
+.brand-mark span { font-size: 54px; line-height: .95; font-weight: 850; letter-spacing: -.055em; color: #fff; }
+.brand-mark small { margin-top: 8px; font-size: 11px; font-weight: 700; letter-spacing: .5em; padding-left: .5em; color: var(--muted); }
+.brand-line { margin: 0 0 28px; text-align: center; font-size: 15px; color: var(--text-2); animation: copy-in .6s .2s var(--ease) both; }
+.brand-actions { display: flex; flex-direction: column; gap: 8px; animation: copy-in .6s .3s var(--ease) both; }
+.brand-actions .btn.primary { background: #fff; }
+/* cap-real.webp is 1100×733, straight on, on pure black (the page's own black, so it needs no cut-out): at 340px wide it's
+   227px tall, and the bottom edge cuts it through the brim. The mask fades the photo's edges into the page. It rises in from
+   below once, then stays still. */
+.brand-cap { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; height: 200px; overflow: hidden; pointer-events: none; }
+.brand-cap img { position: absolute; left: 50%; top: 8px; width: 340px; margin-left: -170px;
+  -webkit-mask-image: radial-gradient(75% 85% at 50% 45%, #000 62%, transparent); mask-image: radial-gradient(75% 85% at 50% 45%, #000 62%, transparent);
+  animation: cap-rise .9s .1s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes cap-rise { from { transform: translateY(120px); opacity: 0; } 40% { opacity: 1; } }
+@keyframes copy-in { from { opacity: 0; transform: translateY(16px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+/* ── Reveal: a wallet is ready. The cap at the top, the addresses decoding on a card, the words, the buttons; each comes in once,
+      in that order, and nothing else moves. ─────────────────────────────────────────────────────────────────────────────── */
+.reveal-steps { position: relative; z-index: 5; padding: 16px 16px 0; }
+.reveal-steps .steps { margin: 0 auto; }
+.reveal .reveal-stage { position: relative; flex-shrink: 0; height: 170px; display: grid; place-items: center; }
+.reveal-hat { width: 230px; -webkit-mask-image: radial-gradient(closest-side, #000 72%, transparent); mask-image: radial-gradient(closest-side, #000 72%, transparent); animation: copy-in .7s var(--ease) both; user-select: none; }
+.reveal-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 4px 16px 8px; display: flex; flex-direction: column; gap: 18px; }
+.reveal-card { flex-shrink: 0; border-radius: var(--radius-card); background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--line-strong); overflow: hidden; position: relative; animation: copy-in .6s .1s var(--ease) both; }
+.reveal-blank { display: inline-block; width: 128px; height: 10px; border-radius: 999px; background: linear-gradient(90deg, var(--surface-3), var(--line-strong), var(--surface-3)); background-size: 200% 100%; animation: sk 1.6s linear infinite; vertical-align: middle; }
+.reveal-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 16px; }
+.reveal-row + .reveal-row { border-top: 1px solid var(--line); }
+.reveal-row span { display: flex; flex-direction: column; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.reveal-row small { font-size: 11px; font-weight: 500; color: var(--dim); margin-top: 1px; }
+.reveal-row b { font: 600 13px/1.2 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); letter-spacing: .01em; white-space: nowrap; }
+.reveal-copy { flex-shrink: 0; text-align: center; animation: copy-in .6s .3s var(--ease) both; }
+.reveal-copy .center-title { margin-top: 0; }
+.reveal-footer { animation: copy-in .6s .45s var(--ease) both; }
+
+/* ── Moving parts (ui/moving.tsx): values come from springs each frame, so no CSS transitions on them ─────────────────── */
+/* Hold to confirm: the fill grows with --charge, the button gives with --give. */
+.hold-btn { position: relative; overflow: hidden; transform: scale(var(--give, 1)); touch-action: none; user-select: none; --charge: 0; }
+.hold-btn .hold-fill { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(var(--charge)); background: linear-gradient(90deg, rgb(163 106 255 / .55), rgb(63 213 245 / .55)); }
+.hold-btn .hold-label { position: relative; }
+/* The receipt: a still card, centred like the review, that rises in once. */
+.receipt-card { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 22px 18px 18px; border-radius: 22px;
+  background: var(--surface-1); box-shadow: inset 0 1px 0 rgb(255 255 255 / .07), inset 0 0 0 1px var(--line); animation: rise .5s var(--ease) both; }
+.receipt-status { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 650; }
+.receipt-mark { margin-top: 16px; }
+.receipt-card .big-amount { margin-top: 10px; }
+.receipt-out { margin-top: 4px; font-size: 17px; font-weight: 650; color: var(--text-2); }
+.receipt-to { margin-top: 8px; font-size: 13.5px; color: var(--muted); }
+.receipt-to b { color: var(--text-2); font-weight: 600; }
+.receipt-hash { margin-top: 14px; padding-top: 12px; width: 100%; border-top: 1px dashed var(--line-strong); font: 12px/1.4 ui-monospace, Menlo, monospace; color: var(--dim); }
+
+/* ── Confirm screens (ui/confirm.tsx): pure black, one focal amount, quiet labels, one white button on a panel that carries
+      the only colour on the screen as a soft glow around its edge. ─────────────────────────────────────────────────────── */
+.confirm-screen { background: #000; }
+.confirm-scroll { display: flex; flex-direction: column; padding: 0 20px 16px; }
+.confirm-hero { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 8px 0 12px; min-height: 230px; }
+.addr-avatar { display: block; border-radius: 999px; box-shadow: 0 0 0 3px #000, 0 0 0 4px rgb(255 255 255 / .12); }
+.confirm-to { margin-top: 12px; font-size: 14px; color: var(--muted); }
+.confirm-to b { color: #fff; font-weight: 550; }
+.big-amount { margin-top: 10px; display: flex; align-items: baseline; justify-content: center; flex-wrap: wrap; max-width: 100%; font-size: 52px; line-height: 1; font-weight: 650; letter-spacing: -.045em; color: #fff; }
+.big-amount .frac { color: rgb(255 255 255 / .38); }
+.big-amount .sym { margin-left: 10px; font-size: 20px; font-weight: 600; letter-spacing: -.01em; color: var(--muted); }
+.confirm-usd { margin-top: 8px; font-size: 14px; color: var(--muted); }
+.confirm-address { margin-top: 16px; max-width: 280px; font: 12px/1.6 ui-monospace, "SF Mono", Menlo, monospace; color: var(--dim); overflow-wrap: anywhere; word-break: break-all; }
+.confirm-note { margin-top: 6px; font-size: 12px; color: var(--muted); }
+.confirm-warnings { display: flex; flex-direction: column; gap: 6px; }
+.confirm-warn { display: flex; gap: 9px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; font-size: 12.5px; line-height: 1.45; color: var(--text-2);
+  background: rgb(212 177 90 / .08); border: 1px solid rgb(212 177 90 / .22); }
+.confirm-warn svg { flex-shrink: 0; margin-top: 1px; color: var(--warning); }
+.confirm-warn b { color: #fff; font-weight: 600; }
+.confirm-warn.danger { background: rgb(225 93 85 / .09); border-color: rgb(225 93 85 / .3); }
+.confirm-warn.danger svg { color: var(--negative); }
+/* The panel and its glow: blurred colour under a dark panel, so only the edges light up. The same panel holds the buttons of
+   every decision screen (site approvals: .footer.glow-panel), so "this is where you decide" always looks the same. */
+.confirm-panel { position: relative; flex-shrink: 0; margin: 0 10px 10px; padding: 6px 14px 14px; border-radius: 24px; background: #0b0b0d; isolation: isolate; }
+.footer.glow-panel { position: absolute; left: 10px; right: 10px; bottom: 10px; padding: 14px; border-radius: 24px; isolation: isolate; background: none; }
+.confirm-panel::before, .footer.glow-panel::before { content: ""; position: absolute; z-index: -2; inset: 18% -3px -3px; border-radius: inherit; filter: blur(12px); opacity: .5;
+  background:
+    radial-gradient(45% 90% at 0% 100%, rgb(63 213 245 / 1), transparent 72%),
+    radial-gradient(45% 90% at 100% 100%, rgb(163 106 255 / 1), transparent 72%),
+    radial-gradient(40% 60% at 60% 105%, rgb(255 140 190 / .9), transparent 72%),
+    radial-gradient(40% 60% at 30% 105%, rgb(200 170 255 / .7), transparent 72%); }
+.confirm-panel::after, .footer.glow-panel::after { content: ""; position: absolute; z-index: -1; inset: 1.5px; border-radius: 23px;
+  /* Solid at the top, thinning toward the bottom so the colour glows up from inside the lower edge and corners. */
+  background: radial-gradient(130% 75% at 50% 0%, #050506 62%, rgb(5 5 6 / .82) 78%, rgb(5 5 6 / .35) 100%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .05); }
+.confirm-rows > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 2px; font-size: 13.5px; }
+.confirm-rows > div + div { border-top: 1px solid rgb(255 255 255 / .06); }
+.confirm-rows span { color: var(--muted); }
+.confirm-rows b { color: #fff; font-weight: 500; text-align: right; }
+.confirm-rows em { font-style: normal; color: var(--muted); font-size: 12px; }
+.confirm-panel .hold-btn { margin-top: 10px; width: 100%; height: 48px; border-radius: 999px; background: #fff; color: #0b0b0d; font-weight: 600; }
+.confirm-rows > .fact { border-bottom: 0; padding: 11px 2px; font-size: 13.5px; }
+.confirm-rows > .fact b { font-weight: 500; color: #fff; }
+/* Every main action that signs, connects or moves money is the same white hold pill: in a two-button footer it sits beside the
+   dark Cancel pill. */
+.footer .btn-row .hold-btn { background: #fff; color: #0b0b0d; font-weight: 600; }
+/* Swap review: what you pay (the big amount), an arrow, what you get. */
+.swap-hero { min-height: 250px; }
+.swap-arrow { margin: 10px 0 6px; width: 30px; height: 30px; border-radius: 999px; display: grid; place-items: center; background: var(--surface-2); color: var(--muted); }
+.swap-out { font-size: 26px; font-weight: 700; letter-spacing: -.03em; color: #fff; overflow-wrap: anywhere; }
+.swap-out span { color: var(--muted); font-weight: 600; }
+
+/* ── Password: one masked field with show/hide, errors under it, a full-width button ───────────────────────────────── */
+.pw-form { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; }
+.pw-title { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -.02em; text-align: center; }
+.pw-sub { margin: 0 0 6px; font-size: 13px; color: var(--muted); text-align: center; line-height: 1.45; }
+.pw-field { position: relative; display: flex; align-items: center; }
+.pw-input { width: 100%; height: 48px; padding: 0 46px 0 14px; border-radius: 14px; background: var(--surface-1); border: 1px solid var(--line-strong); color: var(--text); font: inherit; font-size: 15px; transition: border-color .15s, box-shadow .15s; }
+.pw-input:focus { outline: none; border-color: var(--text-2); box-shadow: 0 0 0 3px rgb(244 244 245 / .08); }
+.pw-field.invalid .pw-input { border-color: var(--negative); }
+.pw-eye { position: absolute; right: 6px; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; color: var(--muted); }
+.pw-eye:hover { color: var(--text); background: var(--surface-2); }
+.pw-note { min-height: 17px; font-size: 12.5px; color: var(--negative); line-height: 1.4; }
+.pw-note.quiet { color: var(--muted); }
+.pw-form .btn { margin-top: 2px; }
+@keyframes shake { 20%, 60% { transform: translateX(-7px); } 40%, 80% { transform: translateX(7px); } }
+
+/* The lock screen: the wordmark, the field, Unlock, "Forgot password?", and the cap cropped by the bottom edge. */
+.unlock .scroll { position: relative; z-index: 2; display: flex; flex-direction: column; justify-content: center; padding: 0 22px 180px; }
+.unlock .brand-mark { margin-bottom: 26px; }
+.unlock .pw-form .btn.primary { background: #fff; }
+.unlock-foot { padding-top: 14px; text-align: center; }
+.unlock-forgot { padding: 12px; margin-top: 10px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+.unlock-forgot p { margin: 0 0 8px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* ── Forms ───────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+.field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.field input, .field textarea, .field select { width: 100%; border-radius: 14px; border: 1px solid var(--line-strong); background: var(--surface-1); color: var(--text); padding: 13px 14px; font-size: 15px; font-weight: 500; outline: none; transition: border-color .2s, box-shadow .2s; }
+.field input:focus, .field textarea:focus, .field select:focus { border-color: rgb(255 255 255 / .4); box-shadow: 0 0 0 3px rgb(255 255 255 / .06); }
+.field textarea { resize: none; line-height: 1.5; min-height: 96px; }
+.field .hint { font-weight: 500; color: var(--muted); font-size: 12px; }
+.amount-input { font-size: 30px !important; font-weight: 650 !important; letter-spacing: -.02em; padding: 10px 12px !important; }
+.stack { display: flex; flex-direction: column; gap: 12px; }
+.toggle { position: relative; width: 44px; height: 26px; border-radius: 999px; background: var(--surface-3); transition: background .2s; flex-shrink: 0; }
+.toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 999px; background: var(--text-2); transition: transform .25s var(--spring), background .2s; }
+.toggle.on { background: var(--accent); }
+.toggle.on::after { transform: translateX(18px); background: var(--ink); }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.seg button { height: 32px; padding: 0 12px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12px; font-weight: 600; color: var(--text-2); }
+.seg button.on { background: var(--accent); color: var(--ink); border-color: var(--accent); }
+.toast { position: absolute; left: 16px; right: 16px; bottom: 84px; z-index: 20; padding: 10px 14px; border-radius: 12px; background: var(--surface-3); border: 1px solid var(--line-strong); font-size: 13px; box-shadow: 0 10px 30px rgb(0 0 0 / .4); animation: rise .25s var(--ease); }
+.empty { text-align: center; padding: 28px 12px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.addr { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; color: var(--text); }
+.link-btn { color: var(--text-2); font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.busy { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 40px 0; color: var(--text-2); font-size: 14px; }
+.spinner { width: 18px; height: 18px; border-radius: 999px; border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.word-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.message-box { margin: 0; max-height: 170px; overflow: auto; padding: 12px; border-radius: 12px; background: var(--surface-1); border: 1px solid var(--line); font: 12.5px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); }
+
+/* ── Networks and assets ──────────────────────────────────────────────────────────────────────────────────────────────── */
+.network-chip { max-width: 150px; min-width: 0; }
+.network-chip > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 84px; }
+/* The header shares its width: the account name takes what's left and ends in an ellipsis (full name on hover). */
+.top > .account-pill { flex: 1 1 auto; }
+.top > .account-pill b { max-width: none; flex: 0 1 auto; }
+.top-right { flex-shrink: 0; }
+.search { width: 100%; height: 40px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); color: var(--text); padding: 0 16px; font-size: 13px; outline: none; }
+.search:focus { border-color: rgb(255 255 255 / .3); }
+.token-stack { position: relative; width: 36px; height: 36px; flex-shrink: 0; display: inline-grid; }
+.token-stack > .logo { width: 36px; height: 36px; border-radius: 999px; display: grid; place-items: center; }
+.token-stack .badge-logo { position: absolute; right: -3px; bottom: -3px; border-radius: 999px; box-shadow: 0 0 0 2px var(--surface-1); display: inline-grid; background: var(--surface-1); overflow: hidden; }
+.token-stack .badge-logo .chain-logo { border-radius: 999px; }
+.token-stack.lg { width: 38px; height: 38px; }
+.tag { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .02em; padding: 1px 6px; border-radius: 6px; vertical-align: 1px; margin-left: 4px; }
+.tag.warn { background: var(--warning-soft); color: var(--warning); }
+.asset-row[data-trust="spam"] { opacity: .6; }
+.empty-hint { font-size: 12px; color: var(--muted); margin: 4px 4px 8px; text-align: center; }
+/* Receive: a two-way switch, one code on a white tile with the network's mark in the middle, the address, where it works. */
+.receive { display: flex; flex-direction: column; align-items: center; gap: 14px; padding-bottom: 96px; }
+.receive > * { flex-shrink: 0; }
+.switch2 { position: relative; display: grid; grid-template-columns: 1fr 1fr; width: 100%; height: 40px; padding: 4px; border-radius: 999px; background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--line); }
+.switch2 button { position: relative; z-index: 1; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--muted); transition: color .2s; }
+.switch2 button[aria-selected="true"] { color: #0b0b0d; }
+.switch2-thumb { position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border-radius: 999px; background: #fff; transition: transform .32s var(--spring); }
+.switch2[data-side="SOLANA"] .switch2-thumb { transform: translateX(100%); }
+.receive-qr { position: relative; padding: 14px; border-radius: 26px; background: #fff; box-shadow: 0 0 0 1px rgb(255 255 255 / .12), 0 24px 60px rgb(0 0 0 / .6), 0 0 80px rgb(163 106 255 / .12); animation: qr-in .45s var(--ease) both; }
+@keyframes qr-in { from { opacity: 0; transform: scale(.92) rotate(-2deg); } }
+.address-qr { width: 196px; height: 196px; display: block; }
+.receive-qr-mark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: #fff; }
+/* The whole address on one line: the type is sized so the longest (a 44-character Solana address) fits the popup's width. */
+.receive-address { width: 100%; padding: 10px 6px; border-radius: 14px; background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--line); font: 10.8px/1.6 ui-monospace, "SF Mono", Menlo, monospace; white-space: nowrap; letter-spacing: -.01em; color: var(--muted); text-align: center; transition: background .15s var(--ease), transform .14s var(--ease); }
+.receive-address:hover { background: var(--surface-2); }
+.receive-address:active { transform: scale(.985); }
+.receive-address b { color: #fff; font-weight: 600; }
+.receive-works { display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); text-align: center; }
+.receive-logos { display: inline-flex; align-items: center; gap: 6px; }
+.receive-logos i { font-style: normal; display: grid; place-items: center; min-width: 26px; height: 20px; padding: 0 5px; border-radius: 999px; background: var(--surface-3); font-size: 10.5px; font-weight: 650; color: var(--text-2); }
+.receive .confirm-warn { width: 100%; }
+.copy-btn.done { background: var(--positive); color: #04130c; }
+.copy-btn svg { transition: transform .3s var(--spring); }
+.copy-btn.done svg { transform: scale(1.15); }
+@media (prefers-reduced-motion: reduce) { .receive-qr { animation: none; } .switch2-thumb { transition: none; } }
+.receive-note { font-size: 11.5px; color: var(--muted); margin: -4px 4px 4px; line-height: 1.45; }
+/* Skeletons: the list's shape while it loads, pulsing gently (still for reduced motion). */
+.skeleton-row .main { display: flex; flex-direction: column; gap: 6px; }
+.sk { display: block; background: linear-gradient(90deg, var(--surface-2), rgb(255 255 255 / .06), var(--surface-2)); background-size: 200% 100%; animation: sk 1.4s ease-in-out infinite; border-radius: 8px; }
+.sk-circle { width: 36px; height: 36px; border-radius: 999px; flex-shrink: 0; }
+.sk-line { height: 11px; width: 60%; } .sk-line.short { width: 36%; } .sk-amount { width: 54px; height: 12px; }
+@keyframes sk { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .sk { animation: none; } }
+button:focus-visible, [role="switch"]:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid rgb(255 255 255 / .6); outline-offset: 2px; }
+
+/* ── Design gallery (not part of the extension) ──────────────────────────────────────────────────────────────────────── */
+.gallery { display: flex; flex-wrap: wrap; gap: 28px; padding: 28px; background: #08090A; min-height: 100vh; align-content: flex-start; }
+.frame { display: flex; flex-direction: column; gap: 10px; }
+.frame > span { font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: .02em; }
+.frame > .popup { border-radius: 14px; border: 1px solid var(--line-strong); box-shadow: 0 30px 60px rgb(0 0 0 / .5); }
+
+/* Token screen: the token's name, its price large, then the chart across the whole screen (no box), the ranges, and holdings. */
+.token-hero { display: flex; align-items: center; gap: 10px; margin: 2px 2px 10px; }
+.token-name { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text-2); font-weight: 600; }
+.token-price { margin: 0 2px; min-height: 44px; font-size: 40px; font-weight: 700; letter-spacing: -.035em; line-height: 1.1; }
+.token-price .muted { font-size: 22px; letter-spacing: -.01em; }
+.token-change { display: flex; align-items: baseline; gap: 7px; margin: 2px 2px 0; min-height: 20px; font-size: 13.5px; }
+.token-change b { font-weight: 650; }
+.token-change span { color: var(--muted); }
+.token-change.up b { color: var(--positive); } .token-change.down b { color: var(--negative); }
+.chart-bleed { margin: 6px -16px 0; }
+.chart-wait { height: 208px; border-radius: 0; opacity: .5; }
+.chart { position: relative; height: 208px; touch-action: pan-y; cursor: crosshair; user-select: none; }
+.chart.up { color: var(--positive); } .chart.down { color: var(--negative); }
+.chart svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.chart-line { stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; filter: drop-shadow(0 0 6px currentColor); animation: chart-draw .9s var(--ease) both; stroke-dasharray: 1400; }
+@keyframes chart-draw { from { stroke-dashoffset: 1400; } to { stroke-dashoffset: 0; } }
+.chart-start { stroke: rgb(255 255 255 / .2); stroke-width: 1; stroke-dasharray: 2 5; }
+.chart-mark { position: absolute; transform: translateX(-50%); font-size: 11px; font-weight: 600; color: var(--text-2); white-space: nowrap; pointer-events: none; transition: opacity .15s; }
+.chart-mark.start { transform: none; margin-left: 6px; } .chart-mark.end { transform: translateX(-100%); margin-left: -6px; }
+.chart.scrubbing .chart-mark { opacity: .35; }
+.chart-cursor { position: absolute; top: 14px; bottom: 6px; width: 1px; background: linear-gradient(180deg, transparent, rgb(255 255 255 / .5) 18%, rgb(255 255 255 / .5) 82%, transparent); pointer-events: none; }
+/* Where the price is: a chrome bead on the line. Live (not scrubbing), a ring breathes out from it. */
+.chart-dot { position: absolute; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle at 35% 30%, #fff, #c9ced8 45%, #5d626c); box-shadow: 0 0 0 2px #050506, 0 0 12px currentColor; }
+.chart-dot.live { margin-left: -15px; } /* now is at the screen's edge: the bead sits just inside it */
+.chart-dot.live::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 1.5px solid currentColor; animation: chart-ping 2.2s ease-out infinite; }
+@keyframes chart-ping { from { transform: scale(.8); opacity: .9; } to { transform: scale(3); opacity: 0; } }
+.chart-empty { height: 208px; display: grid; place-items: center; font-size: 12.5px; color: var(--muted); }
+/* Ranges: plain words in a row; the chosen one is brighter. */
+.ranges { display: flex; justify-content: space-between; margin: 4px 2px 0; }
+.ranges button { position: relative; min-width: 52px; height: 32px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; font-weight: 650; color: var(--muted); transition: color .2s; }
+.ranges button:hover { color: var(--text-2); }
+.ranges button.on { color: var(--text); }
+@media (prefers-reduced-motion: reduce) { .chart-line { animation: none; stroke-dasharray: none; } .chart-dot.live::after { animation: none; opacity: 0; } }
+
+.muted { color: var(--muted); font-size: 15px; font-weight: 500; }
+
+/* Activity: day headers, a status tag per transaction, and the explorer link. */
+.day-head { font-size: 11.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 12px 4px 6px; }
+.activity-row .end { display: flex; align-items: center; gap: 6px; }
+.status-tag { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: var(--surface-3); color: var(--text-2); white-space: nowrap; }
+.status-tag.pending { color: var(--text); box-shadow: inset 0 0 0 1px var(--line); animation: pending-pulse 1.6s ease-in-out infinite; }
+@keyframes pending-pulse { 50% { opacity: .55; } }
+.status-tag.failed, .status-tag.not-sent { background: var(--negative-soft); color: var(--negative); }
+/* A waiting transaction's own actions (speed up, cancel), under its line. */
+.row-actions { display: flex; gap: 6px; margin-top: 7px; }
+.row-actions .chip { height: 26px; padding: 0 10px; font-size: 11.5px; color: var(--text); cursor: pointer; }
+.row-actions .chip:hover { background: var(--surface-3); }
+.icon-btn.small { width: 28px; height: 28px; }
+@media (prefers-reduced-motion: reduce) { .status-tag.pending { animation: none; } }
+
+/* Connected sites: each site's network as a compact select under its name. */
+.site-network { flex-basis: 100%; display: flex; align-items: center; gap: 8px; margin-left: 44px; }
+button.site-network { flex-basis: auto; width: calc(100% - 44px); height: 36px; padding: 0 10px; border-radius: 12px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font-size: 12.5px; font-weight: 550; text-align: left; transition: background .15s var(--ease); }
+button.site-network:hover { background: var(--surface-3); }
+button.site-network span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.site-network svg:last-child { color: var(--muted); }
+.network-field .main small { display: block; }
+.approval-row .main b { display: flex; align-items: center; gap: 6px; }
+
+/* Each screen comes in with a short rise, as on the mobile app; nothing moves for people who ask for reduced motion. */
+.popup > .scroll, .popup > form.scroll { animation: screen-in .24s var(--ease) both; }
+@keyframes screen-in { from { opacity: 0; transform: translateY(8px); } }
+.asset-row, .activity-row, .site-row, .approval-row { transition: background .15s var(--ease); }
+.asset-row:hover, .site-row:hover, .activity-row.opens:hover { background: var(--surface-2); }
+.activity-row.opens { cursor: pointer; }
+.activity-row.opens:focus-visible { outline: 1.5px solid rgb(255 255 255 / .6); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { .popup > .scroll, .popup > form.scroll { animation: none; } }
+
+/* Settings → Networks: each endpoint with a health dot (quick, slow, down) and a radio for the one tried first. */
+.rpc-row input[type=radio] { accent-color: var(--text); width: 16px; height: 16px; flex-shrink: 0; }
+.health-dot { width: 9px; height: 9px; border-radius: 999px; background: var(--line-strong); flex-shrink: 0; }
+.health-dot.good { background: var(--text); box-shadow: 0 0 0 3px rgb(244 244 245 / .08); }
+.health-dot.slow { background: #F0B90B; }
+.health-dot.down { background: var(--negative); }
+
+/* ── Glass ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   What floats over the page (dock, drawer, menus) blurs and brightens what's behind it, with a bright top edge like light
+   catching a pane and a faint inner rim. No colour of its own, so the page's content leads. */
+.glass, .dock {
+  background: linear-gradient(180deg, rgb(255 255 255 / .08), rgb(255 255 255 / .015) 38%, rgb(255 255 255 / .03)), rgb(14 14 17 / .6);
+  backdrop-filter: blur(24px) saturate(1.8); -webkit-backdrop-filter: blur(24px) saturate(1.8);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .16), inset 0 0 0 1px rgb(255 255 255 / .07), inset 0 -1px 0 rgb(255 255 255 / .04), 0 18px 50px rgb(0 0 0 / .55);
+}
+/* The open account in the side rail: a clean white ring with a dark gap, so it reads at a glance. */
+.rail-item.on .rail-bubble { box-shadow: 0 0 0 2px #0b0b0d, 0 0 0 3.5px rgb(255 255 255 / .9); }
+/* The dock's edge: a thin light line, brightest where light would catch the top. Still. */
+.dock::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.2px; pointer-events: none; z-index: 0;
+  background: linear-gradient(180deg, rgb(255 255 255 / .55), rgb(150 155 165 / .18) 35%, rgb(60 62 68 / .25) 60%, rgb(210 214 222 / .35));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+/* The lit pill is one piece that slides to the open tab (it starts where the last screen left it), and the icon it lands on
+   lifts a little. */
+.dock .tab.on { background: none; box-shadow: none; }
+.dock-thumb { position: absolute; z-index: 0; top: 7px; left: 10px; height: 44px; width: calc((100% - 12px) / 4 - 8px); border-radius: 999px; pointer-events: none;
+  background: linear-gradient(180deg, rgb(255 255 255 / .16), rgb(255 255 255 / .06)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .22), inset 0 0 0 1px rgb(255 255 255 / .06);
+  transform: translateX(calc(var(--at, 0) * (100% + 8px))); transition: transform .5s cubic-bezier(.3, 1.35, .5, 1); }
+.dock .tab { z-index: 1; }
+.dock .tab > * { transition: transform .35s var(--spring); }
+.dock .tab.on > * { transform: translateY(-1px) scale(1.08); }
+.dock .tab:active > * { transform: scale(.9); }
+@media (prefers-reduced-motion: reduce) { .dock-thumb, .dock .tab > * { transition: none; } }
+
+/* The account drawer: a glass column from the left, one bubble per account. */
+.rail-scrim { background: rgb(0 0 0 / .4); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.rail-scrim.leaving { animation: fade-out .18s ease forwards; }
+.rail { position: absolute; z-index: 7; top: 0; bottom: 0; left: 0; width: 96px; display: flex; flex-direction: column; align-items: center; padding: 12px 0 10px;
+  border-radius: 0 26px 26px 0; animation: rail-in .34s cubic-bezier(.2, 1.1, .3, 1); }
+.rail.leaving { animation: rail-out .18s ease forwards; }
+@keyframes rail-in { from { transform: translateX(-104%); } }
+@keyframes rail-out { to { transform: translateX(-104%); } }
+@keyframes fade-out { to { opacity: 0; } }
+.rail-back { flex-shrink: 0; width: 46px; height: 46px; border-radius: 15px; display: grid; place-items: center; background: #fff; color: #0b0b0d; margin-bottom: 6px; transition: transform .2s var(--ease); }
+.rail-back:active { transform: scale(.94); }
+.rail-list { flex: 1; min-height: 0; width: 100%; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0;
+  -webkit-mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 12px), transparent); mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 12px), transparent); }
+.rail-item { flex-shrink: 0; width: 84px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 7px 0 6px; border-radius: 18px; color: var(--muted); transition: background .2s; }
+.rail-item:hover { background: rgb(255 255 255 / .05); }
+.rail-item small { max-width: 76px; font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail-item.on small { color: #fff; }
+.rail-bubble { position: relative; width: 52px; height: 52px; border-radius: 999px; display: grid; place-items: center; font-size: 15px; font-weight: 750; letter-spacing: -.02em; color: #fff;
+  background: radial-gradient(90% 90% at 30% 18%, color-mix(in srgb, var(--c, #888) 34%, #2b2b31), #17171b 75%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .14), inset 0 0 0 1px rgb(255 255 255 / .06); transition: transform .3s cubic-bezier(.2, 1.4, .4, 1); }
+.rail-bubble.small { font-size: 12.5px; }
+.rail-item:active .rail-bubble { transform: scale(.92); }
+.rail-item.on .rail-bubble { color: var(--ink); background: radial-gradient(90% 90% at 30% 18%, #fff, color-mix(in srgb, var(--c, #888) 70%, #fff) 70%); }
+.rail-divider { flex-shrink: 0; width: 40px; height: 1px; margin: 6px 0; background: var(--line-strong); }
+.rail-error { margin: 4px 6px; font-size: 10.5px; line-height: 1.3; text-align: center; color: var(--negative); }
+.rail-tools { flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 8px; border-top: 1px solid var(--line); width: 56px; }
+.rail-tool { width: 44px; height: 44px; border-radius: 999px; display: grid; place-items: center; color: var(--text-2); transition: background .2s, color .2s; }
+.rail-tool:hover, .rail-tool[aria-expanded="true"] { background: rgb(255 255 255 / .08); color: #fff; }
+.rail-menu { position: absolute; left: calc(100% + 8px); bottom: 10px; width: 214px; padding: 6px; border-radius: 20px; display: flex; flex-direction: column; animation: menu-in .22s cubic-bezier(.2, 1.2, .3, 1); transform-origin: left bottom; }
+@keyframes menu-in { from { opacity: 0; transform: scale(.9); } }
+.rail-menu button { display: grid; grid-template-columns: 22px 1fr; column-gap: 8px; align-items: center; text-align: left; padding: 10px 10px; border-radius: 14px; font-size: 13.5px; font-weight: 600; color: #fff; }
+.rail-menu button:hover { background: rgb(255 255 255 / .07); }
+.rail-menu button svg { color: var(--text-2); }
+.rail-menu button small { grid-column: 2; font-size: 11.5px; font-weight: 500; color: var(--muted); }
+
+/* Rolling digits: each digit is a strip 0–9 that slides to its value, a little after the one to its right. */
+.rolling { display: inline-flex; }
+.roll { display: inline-block; height: 1em; line-height: 1; overflow: hidden; }
+.roll-strip { display: flex; flex-direction: column; transition: transform .9s cubic-bezier(.2, 1.15, .3, 1); }
+.roll-strip > span { height: 1em; line-height: 1; }
+.roll-static { line-height: 1; }
+
+
+/* Token chooser (Swap): a chip with the token's logo and its network's badge, opening a searchable sheet. */
+.asset-mark { position: relative; display: inline-grid; flex-shrink: 0; }
+.asset-mark > :first-child { width: 100% !important; height: 100% !important; }
+.asset-badge { position: absolute; right: -3px; bottom: -3px; display: grid; border-radius: 999px; box-shadow: 0 0 0 2px var(--surface-1); background: var(--surface-1); }
+.asset-chip { display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 10px 0 6px; border-radius: 999px; flex-shrink: 0;
+  background: var(--surface-2); box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), inset 0 0 0 1px var(--line); color: #fff; transition: background .2s; }
+.asset-chip:hover { background: var(--surface-3); }
+.asset-chip b { font-size: 15px; font-weight: 650; }
+.asset-chip svg { color: var(--muted); }
+.asset-chip.empty { padding-left: 14px; background: rgb(163 106 255 / .14); box-shadow: inset 0 0 0 1px rgb(163 106 255 / .4); }
+.asset-chip.empty svg { color: #fff; }
+/* Swap form: label and network on top, amount and token in the middle, its dollar value and the balance shortcuts below. */
+.swap-card { transition: box-shadow .2s, border-color .2s; }
+.swap-card:focus-within { border-color: var(--line-strong); }
+.swap-card.over { border-color: rgb(255 92 92 / .5); }
+.swap-top, .swap-sub { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); min-height: 18px; }
+.swap-top span:last-child { color: var(--text-2); }
+.swap-sub { margin-top: 6px; }
+.swap-sub em { font-style: normal; color: var(--negative); }
+.swap-input { flex: 1; width: 0; background: none; border: 0; outline: none; color: var(--text); padding: 0; }
+.swap-input:focus-visible, .amount-input:focus-visible { outline: none; }
+.swap-input::placeholder, .swap-amount.idle { color: var(--dim); }
+.swap-amount.pulse { animation: breathe 1.2s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: .45; } }
+.swap-bal { display: inline-flex; align-items: center; gap: 6px; }
+.swap-bal button { height: 22px; padding: 0 8px; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); font-size: 11px; font-weight: 650; }
+.swap-bal button:hover { background: var(--surface-3); color: #fff; }
+.swap-flip span { width: 30px; height: 30px; border-radius: 999px; display: grid; place-items: center; background: var(--surface-1); border: 3px solid var(--bg); box-sizing: content-box; color: var(--muted); }
+.swap-flip button { box-shadow: inset 0 1px 0 rgb(255 255 255 / .1); }
+.swap-flip button:active { transform: rotate(180deg) scale(.92); }
+/* The details under the pair: quiet dashes until the quote fills them in. */
+/* Five rows (rate, route, Relay's fees, MAXXING's fee, network fee) fit above the button without scrolling. */
+.swap-facts { margin-top: 8px; padding: 2px 12px; }
+.swap-facts .fact { padding: 5.5px 0; font-size: 12.5px; }
+.swap-facts .fact:last-child { border-bottom: 0; }
+.swap-facts .dash { font-style: normal; color: var(--dim); }
+.swap-facts.ready .fact b { animation: value-in .35s var(--ease) both; }
+.swap-amount.tick { animation: value-in .35s var(--ease) both; }
+@keyframes value-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .swap-facts.ready .fact b, .swap-amount.tick { animation: none; } }
+.asset-sheet { height: 78%; }
+.asset-search { display: flex; align-items: center; gap: 8px; margin: 0 14px 8px; height: 42px; padding: 0 14px; border-radius: 999px; background: var(--surface-2); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+.asset-search input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--text); font: inherit; font-size: 14px; }
+.asset-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 12px; }
+.asset-row { width: 100%; display: flex; align-items: center; gap: 12px; padding: 10px 8px; border-radius: 14px; text-align: left; }
+.asset-row:hover, .asset-row.on { background: rgb(255 255 255 / .05); }
+.asset-row .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.asset-row .main b { font-size: 14.5px; font-weight: 650; }
+.asset-row .main small { font-size: 12px; color: var(--muted); }
+.asset-row .end { font-size: 13px; color: var(--text-2); }
+.asset-row .end-check { color: #fff; flex-shrink: 0; }
+
+/* Settings: one compact row per setting, grouped in cards. */
+.set-row { width: 100%; text-align: left; min-height: 50px; gap: 12px; }
+.set-icon { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; flex-shrink: 0; color: var(--text-2); background: var(--surface-2); }
+.set-icon svg { width: 16px; height: 16px; }
+.set-icon.danger { color: var(--negative); background: rgb(225 93 85 / .1); }
+.set-row .main { display: flex; flex-direction: column; min-width: 0; }
+.set-row .main b { font-size: 14px; font-weight: 550; }
+.set-row .main small { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set-value { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.sheet-note { margin: -4px 16px 10px; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.choice-list { display: flex; flex-direction: column; padding: 0 10px 16px; }
+.choice-list button { display: flex; align-items: center; justify-content: space-between; height: 48px; padding: 0 12px; border-radius: 14px; font-size: 14.5px; font-weight: 550; color: var(--text-2); text-align: left; }
+.choice-list button:hover { background: rgb(255 255 255 / .05); }
+.choice-list button.on { color: #fff; background: rgb(255 255 255 / .07); }
+
+/* A main button that can't be pressed yet: a quiet outline pill, not a heavy grey slab. */
+.btn.primary:disabled, .unlock .pw-form .btn.primary:disabled, .brand-actions .btn.primary:disabled { opacity: 1; background: rgb(255 255 255 / .06); color: rgb(255 255 255 / .35); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08); filter: none; }
+
+/* Send: the token as one wide field (logo, amount available, value), opening the token sheet. */
+.asset-field { width: 100%; display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 10px 14px; border-radius: var(--radius-control); text-align: left;
+  background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text); transition: background .2s; }
+.asset-field:hover { background: var(--surface-2); }
+.asset-field .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.asset-field .main b { font-size: 15px; font-weight: 650; }
+.asset-field .main small { font-size: 12px; color: var(--muted); font-weight: 500; }
+.asset-field .end { font-size: 14px; font-weight: 600; }
+.asset-field .chev { color: var(--muted); flex-shrink: 0; }
+
+/* ── The controls that carry the wallet ────────────────────────────────────────────────────────────────────────────────
+   Main buttons are solid white with dark text. The hold-to-confirm button is dark, and fills with white from the left while
+   held. No chrome, no moving sheen: flat, calm surfaces so the amounts lead. */
+/* The dock is clear blurred glass with one fine stroke, the same as the mobile app's tab bar: no metal on it. The open tab
+   is the icon and a soft light rising under it. */
+.dock::before { content: none; }
+.dock { height: 56px; background: rgb(22 22 26 / .5); backdrop-filter: blur(26px) saturate(1.6); -webkit-backdrop-filter: blur(26px) saturate(1.6);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .17), 0 12px 30px rgb(0 0 0 / .45); }
+.dock-thumb { top: 0; height: 100%; border-radius: 0; background: none; box-shadow: none; }
+.dock-thumb::after { content: ""; position: absolute; inset: 0 -70%; pointer-events: none;
+  background: radial-gradient(49% 92% at 50% 92%, rgb(220 225 234 / .26), rgb(220 225 234 / .08) 48%, transparent); }
+.btn.primary, .brand-actions .btn.primary, .unlock .pw-form .btn.primary {
+  background: #fff; color: #0b0b0d; box-shadow: 0 8px 20px -6px rgb(0 0 0 / .6); transition: background .15s var(--ease), transform .12s var(--ease); }
+.btn.primary:hover:not(:disabled) { background: #e9e9ec; }
+.btn.primary:active:not(:disabled) { transform: scale(.985); }
+.btn.primary.hold-btn, .confirm-panel .hold-btn, .footer .btn-row .hold-btn {
+  background: #151518; color: #fff; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16), 0 10px 24px -8px rgb(0 0 0 / .7); }
+.btn.primary.hold-btn:hover:not(:disabled) { background: #1c1c20; }
+/* Holding fills the button with white from the left; the words invert over the fill so they stay readable. */
+.hold-btn .hold-fill { transform: none; background: #fff; clip-path: inset(0 calc((1 - var(--charge)) * 100%) 0 0); }
+.hold-btn .hold-label { z-index: 1; mix-blend-mode: difference; color: #fff; }
+.btn.primary.hold-btn:disabled { background: #111113; color: rgb(255 255 255 / .38); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .07); }
+
+/* The total: plain white digits, the cents quieter. */
+.orbit-center .balance { color: #fff; margin: 6px auto 8px; }
+.orbit-center .balance .cents { color: rgb(255 255 255 / .42); }
+/* The round actions: four equal discs, a soft lit surface with a hairline edge; brighter on hover. */
+.action i, .action:first-child i { position: relative; color: #fff;
+  background: linear-gradient(180deg, rgb(255 255 255 / .1), rgb(255 255 255 / .04)); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .1), 0 8px 18px -8px rgb(0 0 0 / .7); }
+.action:hover i { background: linear-gradient(180deg, rgb(255 255 255 / .16), rgb(255 255 255 / .07)); }
+
+/* ── Poured surfaces, not outlined boxes ────────────────────────────────────────────────────────────────────────────────
+   A surface is a slab lit from above: lighter at its top edge, falling to almost nothing, with a shadow under it. No line is
+   drawn around anything. Fields are the opposite: wells pressed into the page, dark with a lit lower lip. */
+.card, .swap-card, .stale-note, .change, .check, .message-box, .toast, .alert:not(.warn):not(.danger) {
+  border: 0; background: linear-gradient(180deg, rgb(255 255 255 / .075), rgb(255 255 255 / .03) 42%, rgb(255 255 255 / .022));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .11), inset 0 -1px 0 rgb(0 0 0 / .5), 0 16px 26px -18px #000; }
+.toast { background: linear-gradient(180deg, #26262b, #18181b); }
+.row, .fact { border-bottom: 0; }
+.row + .row, .fact + .fact { box-shadow: inset 0 1px 0 rgb(255 255 255 / .045); }
+.card.rows { overflow: hidden; }
+.card.rows .asset-row { border-radius: 0; }
+.chip, .seg button, .swap-asset { border: 0; background: linear-gradient(180deg, rgb(255 255 255 / .11), rgb(255 255 255 / .045)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .12), 0 4px 10px -4px #000; }
+.seg button.on { background: #fff; color: var(--ink); box-shadow: 0 6px 14px -6px #000; }
+.amount-box, .pw-input, .search { border: 0; background: #050506; box-shadow: inset 0 2px 5px #000, inset 0 -1px 0 rgb(255 255 255 / .09), inset 0 0 0 1px rgb(255 255 255 / .03); }
+.amount-box:focus-within, .pw-input:focus, .search:focus { box-shadow: inset 0 2px 5px #000, inset 0 -1px 0 rgb(255 255 255 / .09), 0 0 0 1.5px rgb(214 218 227 / .7); }
+.btn.primary:disabled, .unlock .pw-form .btn.primary:disabled, .brand-actions .btn.primary:disabled {
+  background: linear-gradient(180deg, rgb(255 255 255 / .07), rgb(255 255 255 / .03)); color: rgb(255 255 255 / .38); box-shadow: inset 0 1px 0 rgb(255 255 255 / .08); }
+.search:focus-visible, .pw-input:focus-visible { outline: none; }
+
+/* A secret under a field of cells (ui/veil.tsx): quiet, closed-looking; a chip says what a tap does. */
+.sealed { position: relative; }
+.pixel-veil { position: absolute; inset: 0; z-index: 1; border-radius: inherit; overflow: hidden; display: grid; place-items: center; cursor: pointer; }
+.pixel-veil:disabled { opacity: 1; cursor: default; }
+.sealed > .phrase + .pixel-veil { border-radius: 14px; }
+.pixel-veil canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.veil-chip { position: relative; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--text);
+  background: #1c1c20; box-shadow: inset 0 1px 0 rgb(255 255 255 / .1), 0 0 0 6px rgb(10 10 12 / .8), 0 8px 18px rgb(0 0 0 / .6); transition: opacity .2s var(--ease), transform .2s var(--ease); }
+.veil-chip svg { color: var(--text-2); }
+.pixel-veil:hover .veil-chip { background: #25252a; }
+.pixel-veil.going .veil-chip { opacity: 0; transform: scale(.94); }
+.btn.primary.hold { background: #151518; color: #fff; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16), 0 10px 24px -8px rgb(0 0 0 / .7); }
+.hold .fill { transform: none; transition: none; background: #fff; clip-path: inset(0 calc((1 - var(--held, 0)) * 100%) 0 0); }
+.hold .hold-label { z-index: 1; mix-blend-mode: difference; color: #fff; }
+.rail-back { color: #fff; background: linear-gradient(180deg, rgb(255 255 255 / .16), rgb(255 255 255 / .05)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .18), 0 8px 16px -8px #000; }
+/* The cap fills the bottom of the brand screens: wider than the popup, so its sides run off the edges instead of leaving gaps. */
+.brand-cap { height: 262px; }
+.brand-cap img { width: 470px; margin-left: -235px; top: 6px; }
+.brand-body { padding-bottom: 232px; }
+.unlock .scroll { padding-bottom: 232px; }
+
+/* Token screen: the top bar is the token (logo, name, menu), so nothing is said twice below it. */
+.token-head { justify-content: flex-start; gap: 8px; }
+.token-head .token-name { flex: 1; min-width: 0; font-size: 15px; color: var(--text); white-space: nowrap; }
+.token-head .token-name b { font-weight: 650; overflow: hidden; text-overflow: ellipsis; }
+.menu-scrim { position: fixed; inset: 0; z-index: 30; }
+.menu { position: absolute; z-index: 31; top: 48px; right: 10px; width: 236px; padding: 6px; border-radius: 16px; background: linear-gradient(180deg, #25252a, #151517);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .13), 0 18px 40px rgb(0 0 0 / .75); animation: rise .18s var(--ease); }
+.menu button { width: 100%; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px; border-radius: 10px; font-size: 13.5px; font-weight: 550; text-align: left; color: var(--text); }
+.menu button:hover { background: rgb(255 255 255 / .07); }
+.menu button svg { color: var(--text-2); flex-shrink: 0; }
+.menu small { display: block; padding: 6px 10px 4px; font-size: 10.5px; line-height: 1.45; color: var(--dim); word-break: break-all; }
+
+/* Swap review: three lines. The fees line opens every fee and the steps; closed, nothing else competes with the amounts. */
+.fees-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 2px; font-size: 13.5px; text-align: left; border-top: 1px solid rgb(255 255 255 / .06); }
+.fees-row span { color: var(--muted); }
+.fees-row b { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; color: #fff; }
+.fees-row .chev { color: var(--muted); transition: transform .2s var(--ease); }
+.fees-row[aria-expanded="true"] .chev { transform: rotate(180deg); }
+.confirm-rows > .fee-breakdown { display: block; margin: 0 0 6px; padding: 2px 10px; border: 0; border-radius: 12px; background: rgb(255 255 255 / .045); }
+.fee-breakdown > div, .fee-breakdown > .fact { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; font-size: 12.5px; border: 0; box-shadow: none; }
+.fee-breakdown span { color: var(--muted); }
+.fee-breakdown b { font-weight: 500; color: #fff; }
+.confirm-rows > .quiet-row { padding-top: 9px; padding-bottom: 9px; }
+.quiet-row span, .confirm-rows > .quiet-row b { font-size: 12.5px; font-weight: 500; color: var(--dim); }
+.with-details .swap-hero { min-height: 0; flex: none; padding: 0 0 10px; }
+.with-details .swap-hero .big-amount, .with-details .swap-hero .swap-out { transform: scale(.78); margin: -4px 0; }
+.swap-step { padding: 7px 2px; }
+.swap-step b { display: block; font-size: 13px; font-weight: 600; }
+.swap-step small { display: block; margin-top: 2px; font-size: 11.5px; line-height: 1.4; color: var(--muted); }
+
+.btn.secondary { border: 0; background: linear-gradient(180deg, rgb(255 255 255 / .12), rgb(255 255 255 / .05)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .14), 0 8px 16px -8px #000; }
+
+/* ── Swap, calmer ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+   Two soft blocks (pay, get) with no outlines; under them three plain lines, no box and no dividers; the gas choice is one line.
+   The decision panel is solid, with no coloured glow behind it, and its rows aren't ruled. */
+.swap-card { border: 0; background: rgb(255 255 255 / .045); box-shadow: none; border-radius: 18px; padding: 14px 16px; }
+.swap-card:focus-within { border: 0; background: rgb(255 255 255 / .06); }
+.swap-card.over { border: 0; box-shadow: inset 0 0 0 1px rgb(255 92 92 / .45); }
+.swap-facts { margin: 14px 4px 0; padding: 0; background: none; box-shadow: none; border: 0; }
+.swap-facts .fact { padding: 4px 0; font-size: 12.5px; border: 0; box-shadow: none; }
+.swap-facts .fact b { font-weight: 550; }
+.gas-choice { display: flex; align-items: center; gap: 10px; margin: 12px 4px 0; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
+.gas-choice input { width: 16px; height: 16px; accent-color: #fff; flex-shrink: 0; }
+.gas-choice small { display: block; margin-top: 1px; font-size: 11.5px; color: var(--muted); }
+.confirm-panel::before, .footer.glow-panel::before { content: none; }
+.confirm-panel::after, .footer.glow-panel::after { background: #0b0b0d; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .07); }
+.confirm-rows > div + div, .fees-row { border-top: 0; }
