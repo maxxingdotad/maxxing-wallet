@@ -130,6 +130,81 @@ const refPath = (ref: TokenRef) => {
 
 export const MAX_PRICE_IDS = 25;
 
+export type TokenStatsWindow = {
+  changePct: number | null;
+  buys: number;
+  sells: number;
+  buyVolumeUsd: string;
+  sellVolumeUsd: string;
+  volumeUsd: string;
+  buyers: number;
+  sellers: number;
+};
+
+export type TokenStats = {
+  id: string;
+  chainId: string;
+  address: string;
+  priceUsd: string | null;
+  twap1hUsd: string | null;
+  vwap24hUsd: string | null;
+  marketCapUsd: string | null;
+  liquidityUsd: string | null;
+  athPriceUsd: string | null;
+  athMarketCapUsd: string | null;
+  holders: number | null;
+  top10HoldingPct: string | null;
+  windows: Record<string, TokenStatsWindow> | null;
+};
+
+export type TokenPair = {
+  id: string | null;
+  protocol: string | null;
+  origin: Origin;
+  poolAddress: string | null;
+  poolId: string | null;
+  baseToken: string | null;
+  quoteToken: string | null;
+  priceUsd: string | null;
+  liquidityUsd: string | null;
+  volume24hUsd: string | null;
+  trades24h: number | null;
+  lastTradeAt: string | null;
+};
+
+export type TokenTrader = {
+  wallet: string | null;
+  balanceRaw: string | null;
+  valueUsd: string | null;
+  averageEntryUsd: string | null;
+  boughtUsd: string | null;
+  soldUsd: string | null;
+  realizedPnlUsd: string | null;
+  unrealizedPnlUsd: string | null;
+  totalPnlUsd: string | null;
+  returnPct: number | null;
+  avgHoldSec: number | null;
+  tradeCount: number | null;
+};
+
+export type TokenSecurity = {
+  id: string;
+  chainId: string;
+  address: string;
+  creator: string | null;
+  holderCount: number | null;
+  top10HoldingPct: number | null;
+  devHoldingPct: number | null;
+  liquidityUsd: number | null;
+  launchBlock: string | null;
+  earlyBuyers3Blocks: number | null;
+  riskFlags: string[];
+  score: number;
+  grade: "A" | "B" | "C" | "D" | "F";
+  breakdown: { liquidity: number; distribution: number; momentum: number; fairness: number };
+  source: "self-indexed";
+};
+
 export type MaxxingData = {
   chains(): Promise<{ items: Chain[] }>;
   /** Ranked lists: trending, new or by market cap; MAXXING tokens, outside tokens or both. */
@@ -139,10 +214,34 @@ export type MaxxingData = {
   /** Prices for any number of tokens (sent 25 at a time), in the order given. */
   prices(refs: TokenRef[]): Promise<Price[]>;
   candles(ref: TokenRef, query?: { interval?: Interval; from?: number | Date; to?: number | Date; limit?: number }): Promise<{ interval: Interval; items: Candle[] }>;
-  /** For outside tokens, MAXXING users' trades only. */
   trades(ref: TokenRef, query?: { limit?: number; before?: string }): Promise<Page<Trade>>;
-  /** For outside tokens, MAXXING users only. */
-  holders(ref: TokenRef, query?: { limit?: number }): Promise<{ items: Holder[] }>;
+  holders(ref: TokenRef, query?: { limit?: number }): Promise<{ holderCount?: number | null; items: Holder[] }>;
+  stats(ref: TokenRef): Promise<TokenStats>;
+  pairs(ref: TokenRef): Promise<{ items: TokenPair[] }>;
+  traders(ref: TokenRef, query?: { limit?: number }): Promise<{ items: TokenTrader[] }>;
+  security(ref: TokenRef): Promise<TokenSecurity>;
+  clusters(ref: TokenRef, query?: { at?: number | Date }): Promise<{ id: string; chainId: string; address: string; asOf: string; launchAt: string | null; analyzedHolders: number; linkedSupplyPct: number; clusterCount: number; clusters: Array<{ id: number; walletCount: number; combinedSharePct: number; funder: string | null; wallets: string[] }>; edges: Array<{ from: string; to: string; kind: "funder" | "transfer" | "same_block" }>; nodes: Array<{ wallet: string; sharePct: number; valueUsd?: number | null; clusterId: number | null }>; timeline: Array<{ label: string; at: number }>; timelineRange: { minAt: number; maxAt: number; launchAt: number | null; indexedFrom: string | null; ledgerStatus: "idle" | "indexing" | "ready" | "partial" | "error" | "busy" | "off"; ledgerSource: string | null; transferCount: number; isComplete: boolean }; source: "ledger" | "tape" | "live"; dataFreshnessMs: number }>;
+  indexStatus(ref: TokenRef): Promise<{ chainId: string; token: string; status: "idle" | "indexing" | "ready" | "partial" | "error" | "busy" | "off"; source: string | null; transferCount: number; firstBlock: number | null; lastBlock: number | null; firstTime: number | null; lastTime: number | null; error: string | null }>;
+  triggerIndex(ref: TokenRef): Promise<{ chainId: string; token: string; status: "idle" | "indexing" | "ready" | "partial" | "error" | "busy" | "off"; transferCount: number }>;
+  pulse(query?: { chain?: string; limit?: number }): Promise<{ newLaunches: TokenSummary[]; graduating: TokenSummary[]; trending: TokenSummary[]; asOf: string }>;
+  signals(query?: { chain?: string; windowMinutes?: number; minSmartWallets?: number; limit?: number }): Promise<{ windowMinutes: number; items: Array<{ id: string; chainId: string; address: string; symbol: string | null; smartBuyers: number; totalSmartBuyUsd: string; combinedTraderPnlUsd: string; confidence: "HIGH" | "MEDIUM" | "WATCH"; latestBuyAt: string | null; wallets: string[] }> }>;
+  tokensBatch(refs: TokenRef[]): Promise<{ items: Array<{ id: string; error: string | null; token: TokenSummary | null }> }>;
+  filterTokens(query?: {
+    chain?: string; origin?: "all" | "maxxing" | "external"; search?: string;
+    minLiquidity?: number; maxLiquidity?: number; minMcap?: number; maxMcap?: number;
+    minVolume24h?: number; maxVolume24h?: number; minHolders?: number;
+    minChange24h?: number; maxChange24h?: number; maxAgeHours?: number;
+    sortBy?: "volume24h" | "liquidity" | "marketCap" | "change24h" | "holders" | "newest" | "trending";
+    sortDir?: "asc" | "desc"; limit?: number; cursor?: string;
+  }): Promise<Page<TokenSummary>>;
+  topWallets(query?: { chain?: string; sortBy?: "realizedPnl" | "volume" | "trades" | "tokens"; minVolumeUsd?: number; minTrades?: number; limit?: number }): Promise<{ items: Array<{ wallet: string; tokensTraded: number; tradeCount: number; boughtUsd: string; soldUsd: string; volumeUsd: string; realizedPnlUsd: string; winRatePct: number | null; lastTradeAt: string | null }> }>;
+  launchpads(query?: { chain?: string; limit?: number }): Promise<{ items: TokenSummary[] }>;
+  /** Price and large-trade alerts. Server only: these calls need the app's secret (`createMaxxingData({ secret: "mxsk_…" })`). */
+  webhooks: {
+    list(): Promise<{ items: Array<{ id: string; url: string; eventType: string; chainId: string | null; token: string | null; thresholdUsd: string | null; cooldownSec: number; active: boolean; failureCount: number; lastFiredAt: string | null; lastError: string | null; createdAt: string }> }>;
+    create(input: { url: string; eventType: "PRICE_ABOVE" | "PRICE_BELOW" | "LARGE_SWAP"; chainId?: string; token?: string; thresholdUsd: number; cooldownSec?: number }): Promise<{ webhook: { id: string; url: string; secret: string; eventType: string; active: boolean; createdAt: string } }>;
+    delete(id: string): Promise<{ deleted: boolean; id: string }>;
+  };
   wallet(address: string): {
     positions(query?: { state?: "open" | "closed" | "all"; limit?: number; cursor?: string }): Promise<Page<Position>>;
     stats(query?: { window?: "1d" | "1w" | "30d" }): Promise<WalletStats>;
@@ -154,6 +253,10 @@ export type MaxxingData = {
      * balances off. Returns a function that stops.
      */
     onBalanceChange(listener: (change: BalanceChangeEvent) => void, options?: { onError?: (error: unknown) => void }): () => void;
+    /** Full chronological swap history for this wallet across tracked tokens. */
+    trades(query?: { chain?: string; before?: string; limit?: number }): Promise<Page<{ id: string; chainId: string; token: string; symbol: string | null; side: string; amountRaw: string | null; usdValue: string | null; priceUsd: string | null; venue: string | null; txHash: string | null; occurredAt: string }>>;
+    /** Full trader profiler & PnL report card (win rate, diamond-hands score, best/worst token, favorite platforms). */
+    profile(): Promise<{ wallet: string; tokensTraded: number; tradeCount: number; volumeUsd: string; realizedPnlUsd: string; winRatePct: number | null; avgHoldSec: number | null; diamondHandsScore: number; bestToken: { chainId: string; address: string; symbol: string | null; realizedPnlUsd: string } | null; worstToken: { chainId: string; address: string; symbol: string | null; realizedPnlUsd: string } | null; favoritePlatforms: Array<{ venue: string; trades: number }> }>;
   };
   /**
    * A trade for the user's own wallet: the transactions to send (an approval when needed, then the trade), or, for tokens that
@@ -212,6 +315,29 @@ export function createMaxxingData(options: MaxxingDataOptions): MaxxingData {
     candles: (ref, query = {}) => get(`/tokens/${refPath(ref)}/candles`, { interval: query.interval, limit: query.limit, from: seconds(query.from), to: seconds(query.to) }),
     trades: (ref, query = {}) => get(`/tokens/${refPath(ref)}/trades`, query),
     holders: (ref, query = {}) => get(`/tokens/${refPath(ref)}/holders`, query),
+    stats: ref => get(`/tokens/${refPath(ref)}/stats`),
+    pairs: ref => get(`/tokens/${refPath(ref)}/pairs`),
+    traders: (ref, query = {}) => get(`/tokens/${refPath(ref)}/traders`, query),
+    security: ref => get(`/tokens/${refPath(ref)}/security`),
+    clusters: (ref, query = {}) => get(`/tokens/${refPath(ref)}/clusters`, { at: seconds(query.at) }),
+    indexStatus: ref => get(`/tokens/${refPath(ref)}/index`),
+    triggerIndex: ref => get(`/tokens/${refPath(ref)}/index`, {}, false, {}),
+    pulse: (query = {}) => get("/pulse", query),
+    signals: (query = {}) => get("/signals", query),
+    tokensBatch: refs => get("/tokens/batch", {}, false, { ids: refs.map(ref => typeof ref === "string" ? ref : tokenId(ref.chainId, ref.address)) }),
+    filterTokens: (query = {}) => get("/tokens/filter", query),
+    topWallets: (query = {}) => get("/wallets/top", query),
+    launchpads: (query = {}) => get("/launchpads", query),
+    webhooks: {
+      list: () => get("/webhooks"),
+      create: input => get("/webhooks", {}, false, input),
+      delete: async id => {
+        const res = await fetcher(`${base}/webhooks/${encodeURIComponent(id)}`, { method: "DELETE", headers, credentials: "omit" } as RequestInit);
+        if (res.ok) return res.json() as Promise<{ deleted: boolean; id: string }>;
+        const ans = await res.json().catch(() => ({})) as { error?: string };
+        throw new MaxxingDataError(ans.error ?? `HTTP_${res.status}`, res.status, null);
+      },
+    },
     wallet: address => ({
       positions: (query = {}) => get(`/wallets/${encodeURIComponent(address)}/positions`, query),
       stats: (query = {}) => get(`/wallets/${encodeURIComponent(address)}/stats`, query),
@@ -240,6 +366,8 @@ export function createMaxxingData(options: MaxxingDataOptions): MaxxingData {
         void tick();
         return () => { stopped = true; if (timer) clearTimeout(timer); };
       },
+      trades: (query = {}) => get(`/wallets/${encodeURIComponent(address)}/trades`, query),
+      profile: () => get(`/wallets/${encodeURIComponent(address)}/profile`),
     }),
     tradeQuote: input => get("/trade/quote", {}, false, { ...input, token: typeof input.token === "string" ? input.token : tokenId(input.token.chainId, input.token.address) }),
     async *all<T>(page: (cursor?: string) => Promise<Page<T>>, max = 1000) {

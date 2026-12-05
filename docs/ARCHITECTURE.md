@@ -78,7 +78,7 @@ The private key never leaves the wallet window. If the user declines, the SDK re
 
 | Check | Where |
 | --- | --- |
-| The request comes from one of the app's registered websites (only localhost while the app is in review) | [`apps/wallet/src/registry.ts`](../apps/wallet/src/registry.ts) |
+| The request comes from one of the app's registered websites (only localhost while the app is in test mode; once live, only its verified websites) | [`apps/wallet/src/registry.ts`](../apps/wallet/src/registry.ts) |
 | Which site counts as maxxing.ad | [`apps/wallet/src/first-party.ts`](../apps/wallet/src/first-party.ts), published per build at `/first-party-apps.json` |
 | The approval screen shows the request faithfully, or refuses it | [`packages/core/src/review.ts`](../packages/core/src/review.ts) |
 | Every signature is approved first, unless one-tap trading is on | [`apps/wallet/src/consent.ts`](../apps/wallet/src/consent.ts), [`packages/core/src/approvals.ts`](../packages/core/src/approvals.ts) |

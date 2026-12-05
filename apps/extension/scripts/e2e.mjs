@@ -368,12 +368,12 @@ try {
     await pick("swap-from", "eip155:8453|");
     await popup.setInput(".swap-amount", "0.05");
     await pick("swap-to", "eip155:8453|0x833589fcd6edb6e08f4c7c32d4f71b54bda02913");
-    await popup.waitFor(`!!document.querySelector('[data-testid="maxxing-fee"]')`, 45000);
+    // The form keeps three facts once a real Relay quote is in: the rate, every fee added up in dollars, and when it arrives.
+    // Each fee on its own line (MAXXING's among them) is in the review, checked below.
+    await popup.waitFor(`!!document.querySelector('[data-testid="swap-facts"].ready [data-testid="swap-network-fee"]')`, 45000);
     await popup.shot("08l-swap-quote-fee");
-    const feeLine = await popup.evaluate(`document.querySelector('[data-testid="maxxing-fee"]').innerText`);
-    check("the swap quote shows MAXXING's fee on its own line (0.85% ≈ $x), from a real Relay quote", /MAXXING fee 0\.85%/.test(feeLine) && /\$/.test(feeLine), feeLine.replace(/\s+/g, " "));
-    const gasLine = await popup.evaluate(`document.querySelector('[data-testid="swap-network-fee"]').innerText`);
-    check("the swap form shows the network fee to expect, in the coin", /Network fee, about/.test(gasLine) && /\d.* ETH/.test(gasLine), gasLine.replace(/\s+/g, " "));
+    const facts = await popup.evaluate(`document.querySelector('[data-testid="swap-facts"]').innerText.replace(/\\s+/g, " ")`);
+    check("the swap form shows the rate, the fees added up in dollars and the arrival time, from a real Relay quote", /Rate/.test(facts) && /Fees[^$<]*(\$|< )/.test(facts) && /Arrives/.test(facts) && !/MAXXING fee/.test(facts), facts);
     await popup.clickWhenReady("Review swap");
     await popup.waitFor(`!!document.querySelector('[data-testid="swap-review"] [data-testid="swap-fees"]')`, 45000);
     await sleep(900);

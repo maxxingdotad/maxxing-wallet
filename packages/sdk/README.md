@@ -17,7 +17,7 @@ npm install @maxxing/wallet-sdk
 ```js
 import { createMaxxingWallet } from "@maxxing/wallet-sdk";
 
-const wallet = createMaxxingWallet({ appId: "app_your_app_id", chains: [8453] });
+const wallet = createMaxxingWallet({ appId: "app_your_app_id" }); // every mainnet MAXXING supports
 
 button.onclick = async () => {
   const { evm, solana } = await wallet.connect(); // opens the wallet window
@@ -57,12 +57,14 @@ it" are at [developers.maxxing.ad/docs](https://developers.maxxing.ad/docs).
 Sign in at [developers.maxxing.ad](https://developers.maxxing.ad) with Google or your MAXXING wallet. Create an app and list the
 websites it runs on (`https://` addresses, no wildcards, no paths). You get an **app id** (`app_…`). It is public, not a secret.
 
-**Test mode while your app is reviewed.** MAXXING reviews every new app. Until then:
+**Test mode, then live.** A new app works at once in test mode:
 
 - Add `http://localhost:<port>` or `http://127.0.0.1:<port>` to your websites. The wallet window and the Data API answer your app
   there, and only there.
-- Reads, the live stream and webhooks work. Earnings don't: an app in review never becomes a trader's inviter.
-- Once your app is live, your `https://` websites work and localhost stops.
+- Reads, the live stream and webhooks work. Earnings don't: an app in test mode never becomes a trader's inviter.
+- To go live, verify one of your `https://` websites on the app's page: add a DNS TXT record `_maxxing.<your domain>`, or serve
+  `/.well-known/maxxing.txt`, holding the value the dashboard shows. The app goes live as soon as the check passes; each website
+  you verify works from then on, and localhost stops.
 
 ## 2. Install
 
@@ -98,7 +100,7 @@ import { createMaxxingWallet } from "@maxxing/wallet-sdk";
 
 const wallet = createMaxxingWallet({
   appId: "app_your_app_id",
-  chains: [8453], // Base. List the networks your app uses.
+  // chains: [8453], // optional: only the EVM networks your app uses (chain ids). Default: every mainnet MAXXING supports.
 });
 
 // Call from a click: browsers only open the wallet window from one.
@@ -199,10 +201,11 @@ one MAXXING wallet for your app, created on their device behind a PIN.
   Google, X or TikTok shows *your* app's name and logo. For your own client, add the redirect URL shown on the card
   (`https://api.maxxing.ad/v1/social/oauth/<provider>/callback`) to your provider app and paste its client id and secret.
   Secrets are stored encrypted and never shown again.
-- **Providers:** Google, Apple, X, Telegram, TikTok, Discord, GitHub, Twitch, Microsoft, LinkedIn, Facebook, Instagram, Threads, Reddit,
-  Spotify, Snapchat, Pinterest, GitLab, Patreon, Kick, LINE, Kakao and Dribbble. The dashboard shows which ones MAXXING's sign-in
-  app offers today. Apple shares no name or email: the Apple ID only finds the person's wallet again. Telegram runs on
-  MAXXING's Telegram bot (nothing to set up) and gives the Telegram id, username and name.
+- **Providers you can turn on with your own OAuth client:** Google, Apple, X, TikTok, Discord, GitHub, Twitch, Microsoft, LinkedIn,
+  Facebook, Instagram, Threads, Reddit, Spotify, Snapchat, Pinterest, GitLab, Patreon, Kick, LINE, Kakao and Dribbble. MAXXING's
+  own sign-in app covers the ones the Sign-in methods tab marks as available; the others need your client. Apple shares no name
+  or email: the Apple ID only finds the person's wallet again. Telegram signs in through MAXXING's Telegram bot where the tab shows
+  it available, and gives the Telegram id, username and name.
 - **Email.** "Continue with email" sends a 6-digit code from MAXXING's mail, typed into the wallet window (10 minutes, 5 tries,
   5 codes an hour per address). There is nothing to set up; the address is the account, as `username` with provider `email` in
   the identity token. The dashboard shows when MAXXING has it switched on.
@@ -443,7 +446,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 `ConnectButton` and the hooks work in any client component below it. On the server, verify the user in a route handler or a
 server action with `@maxxing/wallet-sdk/server` (see [Verifying a wallet sign-in](#verifying-a-wallet-sign-in-on-your-server)).
 The wallet window runs on `wallet.maxxing.ad`, so add your site's address under Websites in the dashboard, including
-`http://localhost:3000` while the app is in review. With a Content-Security-Policy, allow the wallet as described
+`http://localhost:3000` while the app is in test mode. With a Content-Security-Policy, allow the wallet as described
 [below](#content-security-policy). The Pages Router needs nothing extra: put `MaxxingProvider` in `pages/_app.tsx`.
 
 ## Data API
@@ -516,7 +519,7 @@ const stop = watcher.watch([{ networkId: "eip155:8453", address, probe: () => ev
   `createMaxxingData({ secret, socket: url => new WebSocket(url, { headers: { authorization: "Bearer " + secret } }) })`.
 - **Raw protocol:** send `{"op":"subscribe","tokens":[ids]}`; receive
   `{"type":"price",id,priceUsd,change24hPct,marketCapUsd,volume24hUsd,liquidityUsd,asOf}` and `{"type":"trades",id}`. Web pages
-  connect with `?app=<appId>` from one of the app's websites (localhost while in review).
+  connect with `?app=<appId>` from one of the app's websites (localhost in test mode).
 
 ## Trade widget
 
@@ -715,9 +718,9 @@ await post("/auth/verify", { nonce, signature });
 - **Keys stay in the wallet.** The wallet creates and keeps keys on the user's device. Your site and this SDK only ever get
   addresses and signatures, never a private key or recovery phrase.
 - **Only your websites.** The wallet answers your app only from the websites you registered, checked against the browser's own
-  record of who sent each message: localhost only while the app is in review, its `https://` websites once live.
-- **Reviewed apps.** Every app is reviewed before it goes live; while in review, the wallet window marks it as not reviewed yet.
-  Changes to a live app's name, logo or websites are reviewed too, and the app keeps working with its current details meanwhile.
+  record of who sent each message: localhost only while the app is in test mode, its verified `https://` websites once live.
+- **Verified websites.** An app goes live only on websites that proved they belong to it (a DNS record or a file on the site);
+  until then it works only on localhost. MAXXING sees every new app and can block any app at once.
 - **Users stay in control.** They approve each app once per wallet, see every request in the wallet's own window, and can remove
   connected apps at `wallet.maxxing.ad/apps.html`.
 - **Risky requests refused.** `eth_sign` is not offered, and a text message that is really a Solana transaction is refused.

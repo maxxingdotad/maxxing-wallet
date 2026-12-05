@@ -9,6 +9,30 @@ networks before they reach a numbered release; each such update is then released
 
 Versioning policy: https://developers.maxxing.ad/versioning
 
+## 1.1.0 (2026-12-05)
+
+### Data
+
+- New calls on the Data API client, matching the MAXXING Data API's endpoints:
+  - `data.stats(ref)`: price change, buys and sells, volume, buyers and sellers per window (5m to 24h), ATH and holders.
+  - `data.pairs(ref)` and `data.traders(ref)`: a token's pools, and its top wallets by profit.
+  - `data.security(ref)`: a 0–100 token score with its risk flags.
+  - `data.clusters(ref, { at })`: top holders linked by shared funders, direct transfers or same-block buys.
+  - `data.indexStatus(ref)` and `data.triggerIndex(ref)`: a token's transfer-history indexing, and a request to index it.
+  - `data.pulse()`, `data.signals()`, `data.launchpads()`, `data.tokensBatch(refs)`, `data.filterTokens(query)` and
+    `data.topWallets(query)`.
+  - `data.wallet(address).trades()` and `.profile()`: a wallet's swap history and trading report card.
+  - `data.webhooks.list()`, `.create()` and `.delete()`: price and large-trade alerts (server only, with the app's secret).
+- `data.holders(ref)` also returns `holderCount`, and each holder's cost basis and profit.
+- New exported types: `TokenStats`, `TokenStatsWindow`, `TokenPair`, `TokenTrader`, `TokenSecurity`.
+
+### Docs
+
+- Going live: a new app works on localhost at once (test mode) and goes live as soon as one of its https websites is verified
+  in the dashboard (a DNS TXT record or `/.well-known/maxxing.txt`).
+- `chains` is optional in the examples: by default the wallet offers every mainnet MAXXING supports.
+- Runnable starters for React, Next.js, Expo and Node in this repository's `examples/` folder.
+
 ## 1.0.0 (2026-12-05)
 
 First release, built and published from https://github.com/maxxingdotad/maxxing-wallet with npm provenance: the npm page links

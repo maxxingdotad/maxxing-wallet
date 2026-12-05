@@ -20,7 +20,7 @@ export { THEMES, resolveTheme, shortAddress, systemPrefersLight, type WalletThem
 export { mountConnectButton, type ConnectButton, type ConnectButtonOptions, type ConnectMenuItem, type WidgetWallet } from "./widget";
 export { defineConnectElement } from "./element";
 export { mountTradeWidget, type TradeWidget, type TradeWidgetOptions } from "./trade-widget";
-export { createMaxxingData, MaxxingDataError, formatUsd, parseTokenId, tokenId, type MaxxingData, type MaxxingDataOptions, type TokenSummary, type TokenDetail, type Price, type Candle, type Trade, type Holder, type Position, type WalletStats, type TokenRef, type WalletBalance, type WalletBalances, type TradeQuote, type TradeQuoteInput } from "./data";
+export { createMaxxingData, MaxxingDataError, formatUsd, parseTokenId, tokenId, type MaxxingData, type MaxxingDataOptions, type TokenSummary, type TokenDetail, type Price, type Candle, type Trade, type Holder, type Position, type WalletStats, type TokenRef, type WalletBalance, type WalletBalances, type TradeQuote, type TradeQuoteInput, type TokenStats, type TokenStatsWindow, type TokenPair, type TokenTrader, type TokenSecurity } from "./data";
 export type { BalanceChangeEvent } from "./stream";
 export { createBalanceWatcher, evmBalanceProbe, solanaBalanceProbe, documentVisibility, followLiveSignal, liveBalanceSettings, DEFAULT_LIVE_BALANCES, type BalanceWatcher, type BalanceChange, type BalanceChangeReason, type BalanceProbe, type BalanceTarget, type LiveBalanceSettings, type LiveSignal, type Visibility, type RpcCall } from "./live-balances";
 export { DEFAULT_APPEARANCE, cleanAppearance, type WindowAppearance, type WindowAppearanceInput } from "./appearance";

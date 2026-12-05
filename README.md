@@ -42,6 +42,15 @@ const { evm, solana } = await wallet.connect(); // call from a click
 The [SDK guide](packages/sdk/README.md) covers wagmi, viem, React, Solana, sign-in and the server helpers. Register an app and
 read the full docs at [developers.maxxing.ad](https://developers.maxxing.ad/docs).
 
+## Starters
+
+Apps you can copy and run, each installing the SDK from npm ([all starters](examples/README.md)):
+
+- [React](examples/react): Vite + React with sign-in, balances, signing, sending, live prices and the trade widget.
+- [Next.js](examples/nextjs): App Router, with the MAXXING Data API and sign-in checks in route handlers.
+- [Expo](examples/expo): React Native with tokens, live prices and charts from the MAXXING Data API.
+- [Node](examples/node): the MAXXING Data API, the live stream, webhook signatures and sign-in checks on a server.
+
 ## Verify what you run
 
 **The SDK on npm.** Every release is built and published by this repository's

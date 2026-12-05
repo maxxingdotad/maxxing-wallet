@@ -1,0 +1,24 @@
+{
+  "name": "maxxing-node-starter",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "data": "tsx src/data.ts",
+    "stream": "tsx src/stream.ts",
+    "server": "tsx watch src/server.ts",
+    "webhook:test": "tsx src/send-test-webhook.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@maxxing/wallet-sdk": "^1.0.0",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/ws": "^8.18.1",
+    "tsx": "^4.20.5",
+    "typescript": "^5.9.2"
+  }
+}
