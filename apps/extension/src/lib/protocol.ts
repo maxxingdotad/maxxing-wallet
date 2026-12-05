@@ -5,7 +5,9 @@
  */
 
 /** What the in-page provider may ask: the same methods the MAXXING SDK's providers send to the wallet window. */
-export const SITE_METHODS = ["connect", "evm.signMessage", "evm.signTypedData", "evm.signTransaction", "solana.signMessage", "solana.signTransaction", "evm.switchChain", "evm.addChain"] as const;
+export const SITE_METHODS = ["connect", "evm.signMessage", "evm.signTypedData", "evm.signTransaction", "solana.signMessage", "solana.signTransaction", "evm.switchChain", "evm.addChain",
+  /** EIP-5792: several calls, one approval, sent in order (lib/batch.ts); and the status of such a batch. */
+  "evm.sendCalls", "evm.callsStatus"] as const;
 export type SiteMethod = (typeof SITE_METHODS)[number];
 export const isSiteMethod = (method: unknown): method is SiteMethod => typeof method === "string" && (SITE_METHODS as readonly string[]).includes(method);
 
@@ -38,7 +40,7 @@ export type Pending = {
   tabId: number; frameId: number; /** The page that asked; answers go to it alone. */ documentId?: string;
   createdAt: number; windowId?: number;
   /** "blocked": a known scam, stopped. "lookalike": a name that reads as MAXXING, warned first; `next` is what follows if the user goes on. */
-  kind: "connect" | "sign" | "blocked" | "lookalike" | "switch" | "add-network"; next?: "connect" | "sign";
+  kind: "connect" | "sign" | "calls" | "blocked" | "lookalike" | "switch" | "add-network"; next?: "connect" | "sign" | "calls";
   /** The user went past the look-alike warning for this request; the site is trusted only if they approve it. */
   passedLookalikeWarning?: boolean;
 };

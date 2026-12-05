@@ -29,7 +29,8 @@ export type Activity = {
 };
 
 const DEFAULTS: Settings = { autoLockMinutes: 15, showTestnets: false, network: "all", hideBalances: false };
-export const AUTO_LOCK_CHOICES = [1, 5, 15, 30, 60, 240] as const;
+/** Up to a day without use; the wallet still locks when the browser closes (the open session lives in memory only). */
+export const AUTO_LOCK_CHOICES = [1, 5, 15, 30, 60, 240, 480, 1440] as const;
 
 // ── Kept across restarts: IndexedDB of the extension origin ────────────────────────────────────────────────────────────────
 const DATABASE = "maxxing-extension-v1", STORE = "records";

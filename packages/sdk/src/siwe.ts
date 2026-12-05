@@ -67,6 +67,9 @@ export function parseSignInMessage(text: string): SignInMessage | null {
 
 /** Writes a sign-in message in the standard layout. */
 export function formatSignInMessage(m: Omit<SignInMessage, "version"> & { version?: "1" }): string {
+  // EIP-4361: one statement line; no field may carry a line break, or the message would read as something else.
+  for (const value of [m.domain, m.address, m.statement ?? "", m.uri, m.nonce, m.issuedAt, m.expirationTime ?? "", m.notBefore ?? "", m.requestId ?? "", ...m.resources])
+    if (/[\r\n]/.test(value)) throw new Error("SIGN_IN_FIELD_HAS_LINE_BREAK");
   const lines = [`${m.domain} wants you to sign in with your ${m.family === "evm" ? "Ethereum" : "Solana"} account:`, m.address, ""];
   if (m.statement) lines.push(m.statement, "");
   lines.push(`URI: ${m.uri}`, "Version: 1");

@@ -4,13 +4,16 @@ import * as signing from "@maxxing/wallet-core/signing";
 import { walletState } from "./state";
 import { closeScreens, openApproval, openScreen, SCREENS } from "./ui/screens";
 import * as approvals from "@maxxing/wallet-core/approvals";
-import { isSigningMethod, signWithConsent, type SigningMethod } from "./consent";
+import { isSigningMethod, resetQuietSignIn, signGaslessWithConsent, signInWithConsent, signWithConsent, type SigningMethod } from "./consent";
+import { authDomainFor } from "./first-party";
+
+const AUTH_DOMAIN = authDomainFor({ VITE_AUTH_DOMAIN: import.meta.env?.VITE_AUTH_DOMAIN as string | undefined, DEV: Boolean(import.meta.env?.DEV) });
 
 type Handler = (params: any) => unknown;
 const setVisible = (visible: boolean) => announce({ protocol: WALLET_PROTOCOL, v: WALLET_PROTOCOL_VERSION, event: "visible", visible });
 
-const withConsent = (method: SigningMethod, params: unknown, origin: string) =>
-  signWithConsent(method, params, origin, view => openApproval(view, setVisible), shown => handlers[method]!(shown));
+const withConsent = (method: SigningMethod, params: unknown, origin: string, appId: string) =>
+  signWithConsent(method, params, origin, view => openApproval(view, setVisible), shown => handlers[method]!(shown), appId);
 
 /**
  * Every call an app may make. Anything not listed is refused. Creating, unlocking, backing up and restoring
@@ -27,7 +30,7 @@ const handlers: Record<string, Handler> = {
   },
   "accounts.select": p => { closeScreens(); return vault.selectPlatformWallet(String(p?.id ?? "")); },
   "accounts.rename": p => vault.renamePlatformWallet(String(p?.id ?? ""), String(p?.label ?? "")),
-  "wallet.signOut": () => { closeScreens(); return vault.signOutPlatformWallet(); },
+  "wallet.signOut": () => { closeScreens(); resetQuietSignIn(); return vault.signOutPlatformWallet(); },
   "wallet.cancel": () => { closeScreens(); return vault.cancelPlatformWalletOperation(); },
   // Partner apps the active wallet is connected to (through the wallet window), for MAXXING's settings.
   "apps.list": () => { const id = vault.activePlatformWalletId(); return id ? approvals.listApprovals(id) : []; },
@@ -38,6 +41,10 @@ const handlers: Record<string, Handler> = {
   "evm.signTransaction": p => signing.evmSignTransaction(p),
   "evm.signAuthorization": p => signing.evmSignAuthorization(p),
   "solana.signBytes": p => signing.solanaSignBytes(p),
+  // Runs only through signInWithConsent (see the message listener): MAXXING's sign-in, EVM and Solana in one request.
+  "session.signIn": () => { throw new Error("WALLET_METHOD_UNSUPPORTED"); },
+  // Runs only through signGaslessWithConsent: a gas-free trade's batch and its first delegation on a chain, behind one screen.
+  "evm.signGaslessTrade": () => { throw new Error("WALLET_METHOD_UNSUPPORTED"); },
 };
 
 let parentOrigin: string | null = null;
@@ -79,7 +86,13 @@ window.addEventListener("message", async event => {
   if (!handler) return reply({ ok: false, error: { message: "WALLET_METHOD_UNSUPPORTED" } });
   parentOrigin = event.origin;
   try {
-    const result = await (isSigningMethod(request.method) ? withConsent(request.method, request.params, event.origin) : handler(request.params));
+    const result = await (request.method === "session.signIn"
+      ? signInWithConsent(request.params, event.origin, app.id, AUTH_DOMAIN, view => openApproval(view, setVisible),
+        { evm: message => signing.evmSignMessage({ message }), solana: bytes => signing.solanaSignBytes({ bytes }) })
+      : request.method === "evm.signGaslessTrade"
+      ? signGaslessWithConsent(request.params, event.origin, view => openApproval(view, setVisible),
+        { typed: typed => signing.evmSignTypedData(typed as never), authorization: auth => signing.evmSignAuthorization(auth as never) })
+      : isSigningMethod(request.method) ? withConsent(request.method, request.params, event.origin, app.id) : handler(request.params));
     reply({ ok: true, result });
   } catch (error) {
     const code = (error as { code?: unknown })?.code;
@@ -91,6 +104,14 @@ window.addEventListener("message", async event => {
 
 // Changes from other tabs, sign-ins and sign-outs all surface as wallet events inside the frame.
 window.addEventListener("maxxing:wallet", publishState);
+// A locked or signed-out wallet gets its one quiet sign-in again after the next unlock.
+// Only a lock seen here counts (open, then closed): a frame that loads before its device session reopens is not a lock.
+let wasUnlocked = false;
+window.addEventListener("maxxing:wallet", () => {
+  const open = vault.platformWalletUnlocked();
+  if (wasUnlocked && !open) resetQuietSignIn();
+  wasUnlocked = open;
+});
 window.addEventListener("storage", () => publishState());
 
 /** Data the password and passkey wallet kept here before the PIN wallet replaced it. */

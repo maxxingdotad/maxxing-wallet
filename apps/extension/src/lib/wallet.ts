@@ -137,6 +137,8 @@ function asCoreRequest(method: Exclude<SiteMethod, "connect">, params: any): { m
       return { method: "solana.signBytes", params: { bytes: bytes.subarray(parseSolanaTransaction(bytes).messageOffset) } };
     }
     case "evm.switchChain": case "evm.addChain": throw new Error("Switching or adding networks signs nothing.");
+    // A batch is reviewed and signed call by call (lib/batch.ts); its status signs nothing.
+    case "evm.sendCalls": case "evm.callsStatus": throw new Error("A batch is reviewed call by call.");
   }
 }
 

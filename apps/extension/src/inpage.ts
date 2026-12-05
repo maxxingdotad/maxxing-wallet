@@ -62,7 +62,56 @@ function learn(n: SiteNetwork) {
   const rpcUrls = (n.rpcUrls ?? []).filter(u => typeof u === "string" && u.startsWith("https://"));
   if (rpcUrls.length) networks.push({ chainId: n.chainId, name: String(n.name), nativeSymbol: String(n.nativeSymbol), rpcUrls, ...(n.explorerUrl ? { explorerUrl: n.explorerUrl } : {}) });
 }
+/** An EIP-1193 error with a code (EIP-5792 adds its own: 5700 capability, 5710 chain, 5730 unknown id, 5760 atomicity). */
+const rpcError = (code: number, message: string) => Object.assign(new Error(message), { code });
+const hexNumber = (value: unknown) => { try { return typeof value === "string" && /^0x[0-9a-fA-F]+$/.test(value) ? BigInt(value) : null; } catch { return null; } };
+/** Any capability a site marks required (not `optional: true`) is one this wallet doesn't offer. */
+const requiresCapability = (caps: unknown) => !!caps && typeof caps === "object" && Object.values(caps as Record<string, unknown>).some(c => !(c && typeof c === "object" && (c as { optional?: unknown }).optional === true));
+
+/**
+ * EIP-5792. The wallet sends several calls after one approval, one after another (an ordinary account has no atomic batch), so it
+ * reports `atomic: unsupported` and refuses `atomicRequired: true`. The calls go to the wallet as they are; it fills, shows and
+ * signs each one itself (lib/batch.ts).
+ */
+async function batchCalls(method: string, params: unknown[]): Promise<unknown> {
+  if (method === "wallet_getCapabilities") {
+    const asked = Array.isArray(params[1]) ? params[1].map(hexNumber).filter((n): n is bigint => n !== null).map(Number) : networks.map(n => n.chainId);
+    return Object.fromEntries(asked.filter(id => networks.some(n => n.chainId === id)).map(id => [`0x${id.toString(16)}`, { atomic: { status: "unsupported" } }]));
+  }
+  if (method === "wallet_showCallsStatus") return null;
+  if (method === "wallet_getCallsStatus") {
+    const id = params[0];
+    if (typeof id !== "string" || !id) throw rpcError(-32602, "A bundle id is required.");
+    const record = await pageTransport.request<{ version: string; id: string; chainId: string; status: number; atomic: boolean; receipts: unknown[] }>("evm.callsStatus", { id });
+    return { version: record.version, id: record.id, chainId: record.chainId, status: record.status, atomic: record.atomic, receipts: record.receipts };
+  }
+  // wallet_sendCalls
+  const request = params[0] as { version?: unknown; chainId?: unknown; from?: unknown; atomicRequired?: unknown; calls?: unknown; capabilities?: unknown } | undefined;
+  if (!request || typeof request !== "object") throw rpcError(-32602, "Invalid request.");
+  if (request.version !== "2.0.0" && request.version !== "1.0") throw rpcError(-32602, "Unsupported wallet_sendCalls version.");
+  if (request.atomicRequired === true) throw rpcError(5760, "This wallet can't run calls atomically. Send them with atomicRequired: false.");
+  if (requiresCapability(request.capabilities)) throw rpcError(5700, "This wallet doesn't support a required capability.");
+  const connection = store.connection;
+  if (!connection) throw rpcError(4100, "Connect the wallet first.");
+  if (request.from !== undefined && (typeof request.from !== "string" || request.from.toLowerCase() !== connection.evm.toLowerCase())) throw rpcError(4100, "This address isn't connected.");
+  const chainId = hexNumber(request.chainId);
+  if (chainId === null || Number(chainId) !== ethereum.network.chainId) throw rpcError(5710, "Switch the wallet to this network first.");
+  if (!Array.isArray(request.calls) || request.calls.length === 0) throw rpcError(-32602, "No calls to send.");
+  const calls = request.calls.map(raw => {
+    const c = raw as { to?: unknown; data?: unknown; value?: unknown; capabilities?: unknown } | null;
+    if (!c || typeof c.to !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(c.to)) throw rpcError(-32602, "Every call needs a `to` address.");
+    if (c.data !== undefined && (typeof c.data !== "string" || !/^0x(?:[0-9a-fA-F]{2})*$/.test(c.data))) throw rpcError(-32602, "Call data must be hex.");
+    if (requiresCapability(c.capabilities)) throw rpcError(5700, "This wallet doesn't support a required capability.");
+    const value = c.value === undefined ? 0n : hexNumber(c.value);
+    if (value === null) throw rpcError(-32602, "Call value must be hex.");
+    return { to: c.to, ...(typeof c.data === "string" ? { data: c.data } : {}), value };
+  });
+  return pageTransport.request<{ id: string }>("evm.sendCalls", { address: connection.evm, chainId: Number(chainId), calls });
+}
+const BATCH_METHODS = new Set(["wallet_getCapabilities", "wallet_sendCalls", "wallet_getCallsStatus", "wallet_showCallsStatus"]);
+
 ethereum.request = async args => {
+  if (args && BATCH_METHODS.has(args.method)) return batchCalls(args.method, Array.isArray(args.params) ? args.params : args.params === undefined ? [] : [args.params]);
   if (args?.method !== "wallet_switchEthereumChain" && args?.method !== "wallet_addEthereumChain") return local(args);
   const first = (Array.isArray(args.params) ? args.params[0] : args.params) as { chainId?: unknown; chainName?: unknown; nativeCurrency?: { symbol?: unknown }; rpcUrls?: unknown; blockExplorerUrls?: unknown } | undefined;
   let chainId: number;

@@ -16,7 +16,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { recoverMessageAddress, recoverTransactionAddress } from "viem";
+import { keccak256, parseTransaction, recoverMessageAddress, recoverTransactionAddress } from "viem";
 import nacl from "tweetnacl";
 import bs58 from "bs58";
 
@@ -559,6 +559,49 @@ try {
   await approval.holdWhenReady("Approve");
   const tx = await site.waitFor(`window.results.tx && !window.results.tx.pending && window.results.tx`, 30000);
   check("Base transaction signed (not sent) by the connected address", tx.ok && (await recoverTransactionAddress({ serializedTransaction: tx.value })).toLowerCase() === evm.toLowerCase(), tx.ok ? "" : tx.error);
+
+  // EIP-5792: two calls (a token approval, then a call that needs it) approved once and sent in order. The chain is simulated for
+  // the approval window only: its reads answer like Base, sends return the transaction's hash, and every receipt says it landed.
+  const caps = await site.evaluate(`window.found.evm.request({ method: "wallet_getCapabilities", params: [${JSON.stringify(evm)}, ["0x2105"]] })`);
+  check("wallet_getCapabilities says calls run in order, not atomically", caps?.["0x2105"]?.atomic?.status === "unsupported", JSON.stringify(caps));
+  await site.evaluate(`run("atomic", window.found.evm.request({ method: "wallet_sendCalls", params: [{ version: "2.0.0", chainId: "0x2105", from: ${JSON.stringify(evm)}, atomicRequired: true, calls: [{ to: ${JSON.stringify(evm)} }] }] }))`);
+  const atomic = await site.waitFor(`window.results.atomic && !window.results.atomic.pending && window.results.atomic`);
+  check("atomicRequired: true is refused with 5760 before anything is shown", !atomic.ok && atomic.code === 5760, atomic.error);
+  const USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+  const approveData = `0x095ea7b3${"77".repeat(20).padStart(64, "0")}${(1_000_000).toString(16).padStart(64, "0")}`;
+  await site.evaluate(`run("calls", window.found.evm.request({ method: "wallet_sendCalls", params: [{ version: "2.0.0", chainId: "0x2105", from: ${JSON.stringify(evm)}, atomicRequired: false, calls: [{ to: ${JSON.stringify(USDC_BASE)}, data: ${JSON.stringify(approveData)} }, { to: ${JSON.stringify(evm)}, value: "0x0" }] }] }))`);
+  approval = await nextApproval(seen);
+  const sentRaw = [];
+  let nonce = 5;
+  const callsSession = approval.sessionId; // `approval` moves on to later windows; this simulation stays with this one
+  await send("Fetch.enable", { patterns: [{ urlPattern: "https://*", requestStage: "Request" }] }, callsSession);
+  listeners.push(message => {
+    if (message.method !== "Fetch.requestPaused" || message.sessionId !== callsSession) return;
+    if (message.params.request.method !== "POST") { void send("Fetch.continueRequest", { requestId: message.params.requestId }, callsSession); return; }
+    const body = JSON.parse(message.params.request.postData ?? "{}");
+    const answer = (one) => {
+      if (one.method === "eth_sendRawTransaction") { sentRaw.push(one.params[0]); nonce++; return { jsonrpc: "2.0", id: one.id, result: keccak256(one.params[0]) }; }
+      if (one.method === "eth_getTransactionReceipt") return { jsonrpc: "2.0", id: one.id, result: { status: "0x1", transactionHash: one.params[0], blockHash: `0x${"11".repeat(32)}`, blockNumber: "0x10", gasUsed: "0x5208", logs: [] } };
+      if (one.method === "eth_getTransactionCount") return { jsonrpc: "2.0", id: one.id, result: `0x${nonce.toString(16)}` };
+      return { jsonrpc: "2.0", id: one.id, result: DEMO_RPC[one.method] ?? null };
+    };
+    const reply = Array.isArray(body) ? body.map(answer) : answer(body);
+    void send("Fetch.fulfillRequest", { requestId: message.params.requestId, responseCode: 200, responseHeaders: [{ name: "content-type", value: "application/json" }, { name: "access-control-allow-origin", value: "*" }], body: Buffer.from(JSON.stringify(reply)).toString("base64") }, callsSession);
+  });
+  await approval.waitFor(`!!document.querySelector('[data-testid="calls-request"]') && document.body.innerText.includes("Step 2")`, 30000);
+  await approval.shot("12a-approve-two-calls");
+  check("one window shows both calls, each as its own transaction", await approval.evaluate(`!!document.querySelector('[data-testid="calls-step-0"]') && !!document.querySelector('[data-testid="calls-step-1"]')`));
+  await approval.holdWhenReady("Approve 2");
+  const calls = await site.waitFor(`window.results.calls && !window.results.calls.pending && window.results.calls`, 30000);
+  check("wallet_sendCalls answers with a bundle id after one approval", calls.ok && /^0x[0-9a-f]{64}$/.test(calls.value?.id ?? ""), calls.error);
+  let status = null;
+  for (let i = 0; i < 60 && status?.status !== 200; i++) { status = await site.evaluate(`window.found.evm.request({ method: "wallet_getCallsStatus", params: [${JSON.stringify(calls.value?.id ?? "")}] })`).catch(e => ({ error: String(e) })); if (status?.status !== 200) await sleep(500); }
+  check("both calls were sent in order and landed (status 200, two receipts)", status?.status === 200 && status.receipts?.length === 2 && sentRaw.length >= 2, JSON.stringify(status).slice(0, 200));
+  const signers = await Promise.all(sentRaw.slice(0, 2).map(raw => recoverTransactionAddress({ serializedTransaction: raw })));
+  const firstTx = sentRaw[0] ? parseTransaction(sentRaw[0]) : null;
+  check("each call was signed by the connected address, exactly as shown", signers.every(s => s.toLowerCase() === evm.toLowerCase()) && firstTx?.to?.toLowerCase() === USDC_BASE && firstTx?.data === approveData, signers.join(","));
+  const unknown = await site.evaluate(`window.found.evm.request({ method: "wallet_getCallsStatus", params: ["0x${"00".repeat(32)}"] }).then(() => null, e => e.code)`);
+  check("an unknown bundle id is refused (5730)", unknown === 5730, String(unknown));
   // A test network while they're off: refused (4902). Another network: the wallet asks first.
   await site.evaluate(`run("testnet", window.found.evm.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x14a34" }] }))`);
   const testnet = await site.waitFor(`window.results.testnet && !window.results.testnet.pending && window.results.testnet`);

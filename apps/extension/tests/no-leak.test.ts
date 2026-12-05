@@ -387,6 +387,7 @@ test("only reviewed files reach the network, other windows, the clipboard or the
     "src/inpage.ts": ["postMessage"],                       // the site's provider asking the content script
     "src/lib/approval.ts": ["sendMessage", "storage"],      // answers the asking document: the signature or a refusal (tested above)
     "src/lib/balances.ts": ["fetch"],                       // balances: addresses only
+    "src/lib/batch-status.ts": ["storage"],                 // a batch's progress (hashes, receipts) in memory-only session storage
     "src/lib/blocklist.ts": ["fetch"],                      // downloads the public phishing list: sends nothing
     "src/lib/psl.ts": ["fetch"],                            // downloads the Public Suffix List: sends nothing
     "src/lib/market.ts": ["fetch"],                         // token prices and charts: token addresses only, never the user's

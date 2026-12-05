@@ -9,6 +9,7 @@ import { Busy, PasswordForm, message } from "./app/kit";
 import { HoldButton } from "./ui/moving";
 import * as wallet from "./lib/wallet";
 import * as approval from "./lib/approval";
+import * as batch from "./lib/batch";
 import { ERRORS, LIMITS, type Pending } from "./lib/protocol";
 import { siteName, type SiteName } from "./lib/site";
 import { sites } from "./lib/store";
@@ -92,6 +93,10 @@ function Approve() {
     })();
   }, []);
   useEffect(() => { if (pending?.kind === "sign" && unlocked) void approval.reviewSign(pending).then(setSignReview); }, [pending, unlocked, snap?.public?.evm]);
+  const [callsReview, setCallsReview] = useState<batch.BatchReview | null>(null);
+  const [run, setRun] = useState<{ index: number; phase: "sending" | "waiting" | "done" } | null>(null);
+  const [runEnd, setRunEnd] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => { if (pending?.kind === "calls" && unlocked) void batch.reviewCalls(pending).then(setCallsReview); }, [pending, unlocked, snap?.public?.evm]);
   if (pending === undefined || !snap || !rules) return <div className="popup"><div className="backdrop" /><Busy text="Opening the request…" /></div>;
   if (pending === null) return <div className="popup"><div className="backdrop" /><div className="scroll" style={{ paddingTop: 40 }}><div className="card empty">This request is no longer waiting. You can close this window.</div></div><div className="footer"><button type="button" className="btn primary" onClick={() => window.close()}>Close</button></div></div>;
   const name = siteName(pending.origin, rules);
@@ -189,6 +194,53 @@ function Approve() {
     </>}>
     {error && <Warn danger>{error}</Warn>}
   </Ask>;
+
+  // Several calls, one approval (EIP-5792). Each call is shown as its own transaction; they are sent in order, each after the one
+  // before it has landed, and a failure stops the rest.
+  if (pending.kind === "calls") {
+    if (!callsReview) return <div className="popup confirm-screen">{site}<Busy text="Reading the request…" /></div>;
+    const { refused, steps, network } = callsReview;
+    const count = steps.length;
+    if (run || runEnd) return <Ask site={site} testId="calls-progress" mark={runEnd && !runEnd.ok ? <ShieldAlert size={26} /> : <ArrowUpRight size={26} />}
+      title={runEnd ? (runEnd.ok ? `All ${count} sent` : "Stopped") : `Sending ${Math.min(run!.index + 1, count)} of ${count}…`}
+      sub={runEnd ? runEnd.text : run!.phase === "waiting" ? "Waiting for it to land before the next one." : "Signing exactly what you approved."}
+      actions={<button type="button" className="btn primary" disabled={!runEnd} onClick={() => window.close()}>{runEnd ? "Close" : "Keep this window open"}</button>}>
+      {steps.map((step, i) => <div key={i} className="card facts" data-testid={`calls-step-${i}`}><div className="fact"><span>{i + 1}. {step.title}</span><b>{run && i < run.index || run?.index === i && run.phase === "done" || runEnd?.ok ? "Done" : run?.index === i ? (run.phase === "waiting" ? "Landing…" : "Sending…") : "Next"}</b></div></div>)}
+    </Ask>;
+    const warnings = steps.flatMap(step => step.warnings);
+    return <Ask site={site} testId="calls-request" mark={warnings.length || refused ? <ShieldAlert size={26} /> : <ArrowUpRight size={26} />}
+      title={refused ? "This request can't be sent" : `Approve ${count} transactions`}
+      sub={refused ? undefined : "They're sent one after another, each once the one before it has landed. If one fails, the rest aren't sent."}
+      rows={!refused ? <>
+        <div><span>From</span><b>{active.label} <em className="num">{short(open.evm)}</em></b></div>
+        {network && <div><span>Network</span><b>{networkLabel(network)}</b></div>}
+        <div><span>Network fees</span><b>Each step pays its own, at the network's price then</b></div>
+      </> : undefined}
+      actions={<>
+        <button type="button" className="btn secondary" onClick={decline}>{refused ? "Close" : "Decline"}</button>
+        <HoldButton label={`Approve ${count}`} busyLabel="Starting…" disabled={!!refused || busy || !armed} onConfirm={async () => {
+          setBusy(true); setError("");
+          let closed = false;
+          window.addEventListener("pagehide", () => { closed = true; });
+          try {
+            const record = await batch.approveCalls(pending, callsReview, pending.windowId, (index, phase) => setRun({ index, phase }), () => !closed);
+            setRunEnd(record.done ? { ok: true, text: "Every call landed. You can close this window." } : { ok: false, text: message(new Error(record.error ?? "The batch stopped.")) });
+            if (record.done) window.setTimeout(() => window.close(), 1500);
+          } catch (e) { setError(message(e)); setBusy(false); }
+        }} />
+      </>}>
+      {refused ? <Warn danger>{message(new Error(refused))}</Warn> : <>
+        {network?.custom && <Warn testId="custom-network-sign"><b>On {networkLabel(network)}.</b> MAXXING doesn't list or check this network: its endpoint decides what this does. Only send if you trust it.</Warn>}
+        {warnings.map((w, i) => <Warn key={i} danger>{/no limit|unlimited/i.test(w) ? <><span className="unlimited">UNLIMITED</span> {w}</> : w}</Warn>)}
+        {steps.map((step, i) => <div key={i} className="card facts" data-testid={`calls-step-${i}`}>
+          <div className="fact"><span>Step {i + 1}</span><b>{step.title}</b></div>
+          {step.actions.map((a, j) => <div key={`a${j}`} className="fact"><span /><b>{a}</b></div>)}
+          {step.rows.map(([label, value], j) => <div key={j} className="fact"><span>{label}</span><b className={isAddress(value) ? "addr" : undefined} style={{ overflowWrap: "anywhere" }}>{value}</b></div>)}
+        </div>)}
+      </>}
+      {error && <Warn danger>{error}</Warn>}
+    </Ask>;
+  }
 
   // A signature.
   if (!signReview) return <div className="popup confirm-screen">{site}<Busy text="Reading the request…" /></div>;

@@ -9,6 +9,13 @@ networks before they reach a numbered release; each such update is then released
 
 Versioning policy: https://developers.maxxing.ad/versioning
 
+## 1.1.1 (2026-12-05)
+
+### Sign-in
+
+- `formatSignInMessage` refuses any field that contains a line break (EIP-4361 allows one statement line), so a message can't
+  be written that reads differently from the fields it was built from.
+
 ## 1.1.0 (2026-12-05)
 
 ### Data

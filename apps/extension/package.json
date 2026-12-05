@@ -1,7 +1,7 @@
 {
   "name": "@maxxing/extension",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "The MAXXING wallet as a browser extension: your keys on your device, every chain in one balance, and every request shown before you sign.",
   "license": "BUSL-1.1",
   "repository": {

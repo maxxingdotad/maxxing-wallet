@@ -19,6 +19,7 @@ import { account, activity, declines, grantedTo, moveOldRecords, settings, sites
 import { decode, encode } from "./lib/codec";
 import { evmNetwork } from "./lib/chains";
 import { loadUserNetworks, parseAddChain } from "./lib/user-networks";
+import { callsStatus, readCalls } from "./lib/batch-status";
 
 // Session storage (open sessions, the open account, pending requests) is for the extension's own pages, never content scripts.
 void chrome.storage.session.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" })?.catch?.(() => {});
@@ -116,6 +117,13 @@ async function handleSiteRequest(message: SiteRequest, sender: chrome.runtime.Me
     await openApproval({ ...base, kind: "add-network" });
     return { done: false };
   }
+  if (message.method === "evm.callsStatus") {
+    // A batch's progress, for the site that sent it only. Nothing to approve.
+    const id = (decode(message.params) as { id?: unknown } | null)?.id;
+    const record = typeof id === "string" && id.length <= 200 ? await readCalls(id) : null;
+    if (!record || record.origin !== origin) return { done: true, ok: false, error: { message: "Unknown bundle id.", code: 5730 } };
+    return { done: true, ok: true, result: encode(callsStatus(record, await windowOpen(record.windowId))) };
+  }
   if (message.method === "connect") {
     if (grantedTo(permission, open)) { await sites.touch(origin); return { done: true, ok: true, result: { evm: open.evm, solana: open.solana } }; }
   } else {
@@ -124,7 +132,7 @@ async function handleSiteRequest(message: SiteRequest, sender: chrome.runtime.Me
     if (open && !grantedTo(permission, open)) return { done: true, ok: false, error: ERRORS.otherAccount };
   }
   if (await overLimit(origin)) return { done: true, ok: false, error: ERRORS.tooMany };
-  const kind = message.method === "connect" ? "connect" : "sign";
+  const kind = message.method === "connect" ? "connect" : message.method === "evm.sendCalls" ? "calls" : "sign";
   // A name that reads as MAXXING: the window warns first, and the request goes on only if the user says they know this site.
   if (verdict.kind === "lookalike" && !(await trustedLookalikes.has(origin))) await openApproval({ ...base, kind: "lookalike", next: kind });
   else await openApproval({ ...base, kind });
