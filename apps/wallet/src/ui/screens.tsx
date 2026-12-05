@@ -4,7 +4,7 @@ import type { WalletScreen, WalletScreenResult } from "../protocol";
 import * as vault from "@maxxing/wallet-core/vault";
 import { DEFAULT_ONE_TAP_LIMIT, forgetWallet, oneTapLimitUsd, oneTapSpentCents, oneTapUntil, setOneTap, ONE_TAP_DURATIONS, ONE_TAP_LIMITS, type OneTapDuration, type OneTapLimit } from "@maxxing/wallet-core/approvals";
 import type { ApprovalView } from "../consent";
-import { PinPad } from "./PinPad";
+import { NewPassword, PasswordForm } from "./Password";
 import "./styles.css";
 
 export const SCREENS: WalletScreen[] = ["create", "unlock", "restore", "backup", "reveal", "export-keys", "change-pin", "remove", "passkey", "one-tap"];
@@ -96,16 +96,16 @@ function friendly(code: string) {
   if (code === "WALLET_STORAGE_DAMAGED_RESTORE_BACKUP") return "This device's wallet data is damaged. Restore with your recovery phrase.";
   if (code === "PASSKEY_CANCELLED") return "Passkey cancelled.";
   if (code === "PASSKEY_EXISTS") return "This passkey already opens this wallet.";
-  if (code === "PASSKEY_PRF_UNAVAILABLE") return "This browser or passkey can't open a wallet. Use your PIN, or try another browser or passkey.";
-  if (code === "PASSKEY_WRONG") return "That passkey doesn't open this wallet. Use your PIN.";
+  if (code === "PASSKEY_PRF_UNAVAILABLE") return "This browser or passkey can't open a wallet. Use your password, or try another browser or passkey.";
+  if (code === "PASSKEY_WRONG") return "That passkey doesn't open this wallet. Use your password.";
+  if (code === "PIN_NEEDED") return "Enter your password.";
   if (code === "PASSKEY_NOT_SET") return "No passkey is set up for this wallet.";
   return code;
 }
-function waitOf(error: unknown) { const w = (error as { waitUntil?: number })?.waitUntil; return typeof w === "number" && w > Date.now() ? w : 0; }
 
 function Sheet({ screen, finish }: { screen: WalletScreen; finish: (result: WalletScreenResult) => void }) {
   const close = () => finish({ done: false });
-  // Take the keyboard as soon as the screen opens, so the PIN can be typed without clicking first.
+  // Take the keyboard as soon as the screen opens, so the password can be typed without clicking first.
   useEffect(() => { window.focus(); }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
@@ -136,44 +136,33 @@ function Sheet({ screen, finish }: { screen: WalletScreen; finish: (result: Wall
   );
 }
 
-/** Asks for a new PIN twice. */
-function NewPin({ title, onPin }: { title: string; onPin: (pin: string) => Promise<void> }) {
-  const [first, setFirst] = useState<string | null>(null);
+/** Asks for the wallet password (the one for every wallet on this device). */
+function CurrentPassword({ title, subtitle, submitLabel, onPassword }: { title: string; subtitle?: string; submitLabel?: string; onPassword: (password: string) => Promise<void> }) {
   const [error, setError] = useState("");
-  if (first == null) return <PinPad key="first" title={title} subtitle="6 digits. You'll use it to open your wallet." error={error} onComplete={async pin => { setError(""); setFirst(pin); }} />;
-  return <PinPad key="again" title="Enter it again" onComplete={async pin => {
-    if (pin !== first) { setFirst(null); setError("The PINs didn't match. Try again."); return; }
-    await onPin(pin);
+  return <PasswordForm title={title} subtitle={subtitle} submitLabel={submitLabel} error={error} onComplete={async password => {
+    try { setError(""); await onPassword(password); }
+    catch (e) { setError(message(e)); throw e; }
   }} />;
 }
 
-/** Asks for the current PIN, showing waits after wrong tries. */
-function CurrentPin({ title, subtitle, onPin }: { title: string; subtitle?: string; onPin: (pin: string) => Promise<void> }) {
-  const [error, setError] = useState("");
-  const [waitUntil, setWaitUntil] = useState(() => vault.pinWaitUntil());
-  return <PinPad title={title} subtitle={subtitle} error={error} waitUntil={waitUntil} onComplete={async pin => {
-    try { setError(""); await onPin(pin); }
-    catch (e) { setError(message(e)); setWaitUntil(waitOf(e)); throw e; }
-  }} />;
+/**
+ * The device's one wallet password, for a step that makes a wallet: chosen now (the first wallet here), or the existing one typed
+ * again (another wallet joins the same password).
+ */
+function WalletPassword({ firstTitle, subtitle, submitLabel, onPassword }: { firstTitle: string; subtitle?: string; submitLabel: string; onPassword: (password: string) => Promise<void> }) {
+  if (vault.keyringExists()) return <CurrentPassword title="Enter your wallet password" subtitle="Every wallet on this device opens with the same password." submitLabel={submitLabel} onPassword={onPassword} />;
+  return <NewPassword title={firstTitle} subtitle={subtitle} submitLabel={submitLabel} onPassword={onPassword} />;
 }
 
 function Create({ done }: { done: () => void }) {
-  const [pin, setPin] = useState<string | null>(null);
+  const [password, setPassword] = useState<string | null>(null);
   const [offered, setOffered] = useState(false);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  if (pin && !offered) return <PasskeyOffer next={() => setOffered(true)} />;
-  if (pin) return <Backup pin={pin} done={done} intro />;
-  if (busy) return <Busy text="Creating your wallet…" />;
-  return <>
-    {error && <p className="error" role="alert">{error}</p>}
-    <NewPin title="Create a PIN" onPin={async next => {
-      setBusy(true);
-      try { await vault.createPlatformWallet(next); setPin(next); }
-      catch (e) { setError(message(e)); }
-      finally { setBusy(false); }
-    }} />
-  </>;
+  if (password && !offered) return <PasskeyOffer next={() => setOffered(true)} />;
+  if (password) return <Backup pin={password} done={done} intro />;
+  return <WalletPassword firstTitle="Create a password" subtitle="It opens your wallet on this device. Next, you can add Face ID, Touch ID or Windows Hello for one-tap unlocks." submitLabel="Create wallet" onPassword={async next => {
+    try { await vault.createPlatformWallet(next); setPassword(next); }
+    catch (e) { throw new Error(message(e)); }
+  }} />;
 }
 
 function Unlock({ done }: { done: () => void }) {
@@ -195,13 +184,13 @@ function Unlock({ done }: { done: () => void }) {
       <p>Use the passkey you set up on this device.</p>
       {error && <p className="error" role="alert">{error}</p>}
       <button type="button" className="primary" autoFocus disabled={busy} onClick={withPasskey}>{busy ? "Waiting for your passkey…" : "Unlock with passkey"}</button>
-      <button type="button" className="secondary" onClick={() => { setError(""); setUsePin(true); }}>Use PIN instead</button>
+      <button type="button" className="secondary" onClick={() => { setError(""); setUsePin(true); }}>Use password instead</button>
     </> : <>
       {error && <p className="error" role="alert">{error}</p>}
-      <CurrentPin title="Enter your PIN" onPin={async pin => { await vault.unlockPlatformWallet(pin); done(); }} />
+      <CurrentPassword title="Open your wallet" submitLabel="Unlock" onPassword={async password => { await vault.unlockPlatformWallet(password); done(); }} />
       {active?.passkey && <button type="button" className="link" onClick={() => { setError(""); setUsePin(false); }}>Use passkey instead</button>}
     </>}
-    <button type="button" className="link" onClick={() => setRestoring(true)}>Forgot your PIN? Restore with your recovery phrase</button>
+    <button type="button" className="link" onClick={() => setRestoring(true)}>Forgot your password? Restore with your recovery phrase</button>
   </>;
 }
 
@@ -212,11 +201,11 @@ function Backup({ done, pin: knownPin, intro }: { done: () => void; pin?: string
   const [showIntro, setShowIntro] = useState(Boolean(intro));
   const [error, setError] = useState("");
   useEffect(() => { if (pin && !words) vault.revealPlatformMnemonic(pin).then(m => setWords(m.split(" ")), e => setError(message(e))); }, [pin]);
-  if (!pin) return <CurrentPin title="Enter your PIN" subtitle="To show your recovery phrase." onPin={async next => { await vault.checkPlatformPin(next); setPin(next); }} />;
+  if (!pin) return <CurrentPassword title="Enter your password" subtitle="To show your recovery phrase." onPassword={async next => { await vault.checkPlatformPin(next); setPin(next); }} />;
   if (showIntro && words) return <>
     <div className="done-mark" aria-hidden="true">✓</div>
     <h1>Your wallet is ready</h1>
-    <p>Back up your recovery phrase now. It's the only way back in if you lose this device or forget your PIN.</p>
+    <p>Back up your recovery phrase now. It's the only way back in if you lose this device or forget your password.</p>
     <button type="button" className="primary" onClick={() => setShowIntro(false)}>Back up now</button>
     <button type="button" className="secondary" onClick={done}>Later</button>
   </>;
@@ -263,7 +252,7 @@ function Phrase({ words }: { words: string[] }) {
 
 function Reveal({ done }: { done: () => void }) {
   const [words, setWords] = useState<string[] | null>(null);
-  if (!words) return <CurrentPin title="Enter your PIN" subtitle="To show your recovery phrase." onPin={async pin => setWords((await vault.revealPlatformMnemonic(pin)).split(" "))} />;
+  if (!words) return <CurrentPassword title="Enter your password" subtitle="To show your recovery phrase." onPassword={async password => setWords((await vault.revealPlatformMnemonic(password)).split(" "))} />;
   return <>
     <h1>Your recovery phrase</h1>
     <p>Anyone with these words can take your funds. Never share them.</p>
@@ -274,7 +263,7 @@ function Reveal({ done }: { done: () => void }) {
 
 /**
  * The wallet's two private keys, for moving to a wallet that can't take a recovery phrase. A warning and a box to tick first, then
- * the PIN, then each key hidden until tapped. The keys stay in this screen: nothing copies them anywhere unless the user does.
+ * the password, then each key hidden until tapped. The keys stay in this screen: nothing copies them anywhere unless the user does.
  */
 function ExportKeys({ done }: { done: () => void }) {
   const [sure, setSure] = useState(false), [ready, setReady] = useState(false);
@@ -287,7 +276,7 @@ function ExportKeys({ done }: { done: () => void }) {
     <button type="button" className="primary" disabled={!sure} onClick={() => setReady(true)}>Continue</button>
     <button type="button" className="secondary" autoFocus onClick={done}>Cancel</button>
   </>;
-  if (!keys) return <CurrentPin title="Enter your PIN" subtitle="To show your private keys." onPin={async pin => setKeys(await vault.revealPlatformPrivateKeys(pin))} />;
+  if (!keys) return <CurrentPassword title="Enter your password" subtitle="To show your private keys." onPassword={async password => setKeys(await vault.revealPlatformPrivateKeys(password))} />;
   return <>
     <h1>Your private keys</h1>
     <p>Never share these. MAXXING will never ask for them.</p>
@@ -309,10 +298,10 @@ function SecretKey({ label, value }: { label: string; value: string }) {
 function ChangePin({ done }: { done: () => void }) {
   const [old, setOld] = useState<string | null>(null);
   const [error, setError] = useState("");
-  if (!old) return <CurrentPin title="Enter your current PIN" onPin={async pin => { await vault.checkPlatformPin(pin); setOld(pin); }} />;
+  if (!old) return <CurrentPassword title="Enter your current password" onPassword={async password => { await vault.checkPlatformPin(password); setOld(password); }} />;
   return <>
     {error && <p className="error" role="alert">{error}</p>}
-    <NewPin title="Choose a new PIN" onPin={async pin => { try { await vault.changePlatformPin(old, pin); done(); } catch (e) { setError(message(e)); } }} />
+    <NewPassword title="Choose a new password" subtitle="Every wallet on this device will open with it." submitLabel="Change password" onPassword={async password => { try { await vault.changePlatformPin(old, password); done(); } catch (e) { setError(message(e)); } }} />
   </>;
 }
 
@@ -330,7 +319,7 @@ function Remove({ done, close }: { done: () => void; close: () => void }) {
     <button type="button" className="danger" onClick={() => setSure(true)}>Remove</button>
     <button type="button" className="secondary" onClick={close}>Cancel</button>
   </>;
-  return <CurrentPin title="Enter your PIN" subtitle="To remove this wallet." onPin={async pin => { const id = active?.id; await vault.forgetPlatformWallet(pin); if (id) forgetWallet(id); done(); }} />;
+  return <CurrentPassword title="Enter your password" subtitle="To remove this wallet." onPassword={async password => { const id = active?.id; await vault.forgetPlatformWallet(password); if (id) forgetWallet(id); done(); }} />;
 }
 
 function Restore({ done }: { done: () => void }) {
@@ -347,9 +336,9 @@ function Restore({ done }: { done: () => void }) {
   if (preview) return <>
     <div className="account"><b>Wallet found</b><small>{short(preview.evm)} · {short(preview.solana)}</small></div>
     {error && <p className="error" role="alert">{error}</p>}
-    <NewPin title="Create a PIN for this device" onPin={async pin => {
+    <WalletPassword firstTitle="Create a password for this device" submitLabel="Restore wallet" onPassword={async secret => {
       setBusy(true); setError("");
-      try { mode === "phrase" ? await vault.importPlatformWallet(phrase, pin) : await vault.importPlatformBackup(file!.text, password, pin); setRestored(true); }
+      try { mode === "phrase" ? await vault.importPlatformWallet(phrase, secret) : await vault.importPlatformBackup(file!.text, password, secret); setRestored(true); }
       catch (e) { setError(message(e)); setPreview(null); }
       finally { setBusy(false); }
     }} />
@@ -394,15 +383,15 @@ function usePasskeySupport() {
   return supported;
 }
 
-/** Right after a wallet is made or restored (it is open, so no PIN is needed): offers a passkey for quicker unlocks. Skips itself where passkeys can't work. */
+/** Right after a wallet is made or restored (it is open, so no password is needed): offers a passkey for one-tap unlocks. Skips itself where passkeys can't work. */
 function PasskeyOffer({ next }: { next: () => void }) {
   const supported = usePasskeySupport();
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
   useEffect(() => { if (supported === false) next(); }, [supported]);
   if (!supported) return <Busy text="Opening…" />;
   return <>
-    <h1>Unlock faster next time?</h1>
-    <p>Use Face ID, Touch ID, Windows Hello or a security key instead of typing your PIN. Your PIN still works.</p>
+    <h1>Unlock with one tap?</h1>
+    <p>Use Face ID, Touch ID, Windows Hello or a security key instead of typing your password. Your password still works.</p>
     {error && <p className="error" role="alert">{error}</p>}
     <button type="button" className="primary" autoFocus disabled={busy} onClick={async () => {
       setBusy(true); setError("");
@@ -412,7 +401,7 @@ function PasskeyOffer({ next }: { next: () => void }) {
   </>;
 }
 
-/** Turns passkey unlock on or off for the active wallet. Turning it on asks for the PIN only if the wallet isn't open here. */
+/** Turns passkey unlock on or off for the active wallet. Turning it on asks for the password only if the wallet isn't open here. */
 function Passkey({ done }: { done: () => void }) {
   const supported = usePasskeySupport();
   const active = safeAccounts().find(a => a.id === vault.activePlatformWalletId());
@@ -424,7 +413,7 @@ function Passkey({ done }: { done: () => void }) {
   if (supported === null || needsPin === null) return <Busy text="Checking…" />;
   if (active.passkey) return <>
     <h1>Passkey unlock is on</h1>
-    <p>A passkey opens this wallet on this device. Turning it off leaves your PIN as the way in.</p>
+    <p>A passkey opens this wallet on this device. Turning it off leaves your password as the way in.</p>
     {error && <p className="error" role="alert">{error}</p>}
     <button type="button" className="danger" disabled={busy} onClick={async () => {
       setBusy(true); setError("");
@@ -437,10 +426,10 @@ function Passkey({ done }: { done: () => void }) {
     <p>This browser can't open a wallet with a passkey. Current Chrome, Edge, Safari and Firefox can, with most built-in passkeys and password managers.</p>
     <button type="button" className="primary" onClick={done}>OK</button>
   </>;
-  if (needsPin && !pin) return <CurrentPin title="Enter your PIN" subtitle="To set up a passkey for this wallet." onPin={async next => { await vault.checkPlatformPin(next); setPin(next); }} />;
+  if (needsPin && !pin) return <CurrentPassword title="Enter your password" subtitle="To set up a passkey for this wallet." onPassword={async next => { await vault.checkPlatformPin(next); setPin(next); }} />;
   return <>
     <h1>Unlock with a passkey</h1>
-    <p>Use Face ID, Touch ID, Windows Hello or a security key instead of typing your PIN on this device. Your PIN still works, and your recovery phrase is still the way back if you lose this device.</p>
+    <p>Use Face ID, Touch ID, Windows Hello or a security key instead of typing your password on this device. Your password still works, and your recovery phrase is still the way back if you lose this device.</p>
     {error && <p className="error" role="alert">{error}</p>}
     <button type="button" className="primary" autoFocus disabled={busy} onClick={async () => {
       setBusy(true); setError("");
@@ -452,7 +441,7 @@ function Passkey({ done }: { done: () => void }) {
 }
 
 /**
- * One-tap trading on maxxing.ad, per wallet. Off by default: every signature is shown first. Turning it on takes the PIN and a clear
+ * One-tap trading on maxxing.ad, per wallet. Off by default: every signature is shown first. Turning it on takes the password and a clear
  * choice; turning it off takes one tap. Only this screen, inside the wallet, can change it.
  */
 function OneTap({ done }: { done: () => void }) {
@@ -462,7 +451,7 @@ function OneTap({ done }: { done: () => void }) {
   const [limit, setLimit] = useState<OneTapLimit>(DEFAULT_ONE_TAP_LIMIT);
   const [askPin, setAskPin] = useState(false);
   if (!active) return <p className="error" role="alert">{friendly("NO_PLATFORM_WALLET")}</p>;
-  if (askPin) return <CurrentPin title="Enter your PIN" subtitle="To turn on one-tap trading." onPin={async pin => { await vault.checkPlatformPin(pin); setOneTap(active.id, true, duration, Date.now(), limit); setUntil(oneTapUntil(active.id)); setAskPin(false); }} />;
+  if (askPin) return <CurrentPassword title="Enter your password" subtitle="To turn on one-tap trading." onPassword={async pin => { await vault.checkPlatformPin(pin); setOneTap(active.id, true, duration, Date.now(), limit); setUntil(oneTapUntil(active.id)); setAskPin(false); }} />;
   const dollars = (value: number) => value.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: value % 1 ? 2 : 0 });
   if (until) {
     const cap = oneTapLimitUsd(active.id) ?? 0, used = Number(oneTapSpentCents(active.id)) / 100;

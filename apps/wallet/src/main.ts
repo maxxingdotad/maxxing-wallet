@@ -1,3 +1,4 @@
+import "./vault-mode"; // first: the password mode must be set before the vault is used
 import { WALLET_PROTOCOL, WALLET_PROTOCOL_VERSION, type WalletEvent, type WalletRequest, type WalletResponse, type WalletScreen } from "./protocol";import { appForOrigin } from "./registry";
 import * as vault from "@maxxing/wallet-core/vault";
 import * as signing from "@maxxing/wallet-core/signing";
@@ -17,7 +18,7 @@ const withConsent = (method: SigningMethod, params: unknown, origin: string, app
 
 /**
  * Every call an app may make. Anything not listed is refused. Creating, unlocking, backing up and restoring
- * happen only on the frame's own screens ("ui.open"), so a PIN or recovery phrase never passes through the app.
+ * happen only on the frame's own screens ("ui.open"), so a password or recovery phrase never passes through the app.
  * The signing methods below run only through withConsent.
  */
 const handlers: Record<string, Handler> = {
@@ -114,7 +115,7 @@ window.addEventListener("maxxing:wallet", () => {
 });
 window.addEventListener("storage", () => publishState());
 
-/** Data the password and passkey wallet kept here before the PIN wallet replaced it. */
+/** Data an earlier wallet format kept here, removed on start. */
 function removeRetiredStorage() {
   try {
     for (const key of ["maxxing.platformWallet.accounts.v2", "maxxing.platformWallet.vault", "maxxing.platformWallet.public", "maxxing.platformWallet.lockRevision"]) localStorage.removeItem(key);

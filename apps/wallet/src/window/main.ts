@@ -1,3 +1,4 @@
+import "../vault-mode"; // first: the password mode must be set before the vault is used
 import { WALLET_ERROR_CODES, WALLET_PROTOCOL, WALLET_PROTOCOL_VERSION, WINDOW_METHODS, type WalletConnection, type WalletError, type WalletRequest, type WindowMethod } from "../protocol";
 import { API_URL, checkPartnerApp, loadPartnerApp, reportUsage, type PartnerApp } from "../registry";
 import { loadRuntimeConfig, websiteUrl } from "./runtime-config";
@@ -217,7 +218,7 @@ async function handle(request: WalletRequest, app: PartnerApp, origin: string, i
 
 /** What a connected app gets back: the addresses, and when the wallet is open, a signed identity token for its server. */
 async function connectResult(app: PartnerApp, connection: WalletConnection, signedIn?: Redeemed | null, wantIdentity = false) {
-  // signIn() asks for an identity: open the wallet for it. A plain connect never asks for the PIN.
+  // signIn() asks for an identity: open the wallet for it. A plain connect never asks for the password.
   if (!vault.platformWalletUnlocked() && wantIdentity) await walletScreen("unlock");
   if (!vault.platformWalletUnlocked()) return connection;
   try {
@@ -494,7 +495,7 @@ async function handleWithWallet(request: WalletRequest, app: PartnerApp, origin:
   await confirmAndSign(request.method as SignMethod, request, app, origin, inReview, connection);
 }
 
-/** The wallet's own screens (create, restore, PIN unlock), shown over the window while they are open. */
+/** The wallet's own screens (create, restore, unlock), shown over the window while they are open. */
 async function walletScreen(screen: "create" | "restore" | "unlock") {
   const page = root.firstElementChild as HTMLElement | null;
   const result = await openScreen(screen, visible => { if (page) page.hidden = visible; });
@@ -667,7 +668,7 @@ function askForPermission(request: WalletRequest, app: PartnerApp, origin: strin
   allow.addEventListener("click", async () => {
     if (allow.disabled) return;
     stopArming();
-    // Only the wallet's owner gives a permission: a wallet signed out on this device opens with its PIN first.
+    // Only the wallet's owner gives a permission: a wallet signed out on this device opens with its password or passkey first.
     allow.disabled = cancel.disabled = true;
     if (!vault.platformWalletUnlocked() && !(await walletScreen("unlock"))) { allow.disabled = cancel.disabled = false; return; }
     const granted = grantPermission(walletId, app, origin, ask);
@@ -792,7 +793,7 @@ async function confirmAndSign(method: SignMethod, request: WalletRequest, app: P
   const stopArming = armSlowly(submit);
   cancel.addEventListener("click", () => { stopArming(); reject(request, WALLET_ERROR_CODES.userRejected, "User rejected the request."); finish(); });
   const form = h("form", { className: "confirm" },
-    vault.platformWalletUnlocked() ? null : message("You'll enter your PIN to sign."),
+    vault.platformWalletUnlocked() ? null : message("You'll open your wallet (passkey or password) to sign."),
     status,
     h("div", { className: "actions" }, cancel, submit));
   form.addEventListener("submit", async event => {
@@ -802,7 +803,7 @@ async function confirmAndSign(method: SignMethod, request: WalletRequest, app: P
     submit.disabled = cancel.disabled = true;
     status.textContent = "";
     try {
-      // A wallet signed out on this device opens with its PIN, on the wallet's own PIN screen.
+      // A wallet signed out on this device opens with its password or passkey, on the wallet's own unlock screen.
       if (!vault.platformWalletUnlocked() && !(await walletScreen("unlock"))) { submit.disabled = cancel.disabled = false; return; }
       const result = await prepared.sign();
       touch(activeWallet()!.id, app.id);

@@ -6,7 +6,7 @@ the next copy would overwrite it. We read every one, make the change in the main
 next update. We credit contributors in the changelog when they agree.
 
 Security problem? Don't open a pull request: follow SECURITY.md and email support@maxxing.ad privately.
-Never include a recovery phrase, private key, PIN, app secret or webhook secret.
+Never include a recovery phrase, private key, password, app secret or webhook secret.
 -->
 
 ## What this changes

@@ -6,7 +6,7 @@ export const WALLET_PROTOCOL = "maxxing-wallet";
 export const WALLET_PROTOCOL_VERSION = 1;
 
 export type WalletPublic = { evm: `0x${string}`; solana: string };
-/** `passkey`: a passkey (Face ID, Touch ID, Windows Hello, a security key) can open this wallet as well as its PIN. */
+/** `passkey`: a passkey (Face ID, Touch ID, Windows Hello, a security key) can open this wallet as well as the password. */
 export type WalletAccountSummary = WalletPublic & { id: string; label: string; backedUp: boolean; legacy: boolean; passkey?: boolean };
 
 /** Everything an app may know about the wallet: public addresses and status, never keys. */
@@ -25,7 +25,7 @@ export type WalletState = {
 };
 
 /**
- * Wallet screens the frame shows itself. The app opens one; the PIN, the recovery phrase and backup files
+ * Wallet screens the frame shows itself. The app opens one; the password, the recovery phrase and backup files
  * are handled only inside the frame and never reach the app.
  */
 export type WalletScreen = "create" | "unlock" | "restore" | "backup" | "reveal" | "export-keys" | "change-pin" | "remove" | "passkey" | "one-tap";

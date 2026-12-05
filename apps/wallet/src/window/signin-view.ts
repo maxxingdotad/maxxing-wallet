@@ -127,7 +127,7 @@ export function signInView(input: { app: ViewApp; origin: string; inReview: bool
     : h("div", { className: "choices" }, ...(input.wallet
       ? [choice(ICONS.wallet(), "Continue with your wallet", `MAXXING wallet ${short(input.wallet.address)}`, () => on.wallet(), "primary")]
       : on.create && on.restore
-        ? [choice(ICONS.plus(), "Create a wallet", "A 6-digit PIN, plus Face ID or fingerprint", () => on.create!()),
+        ? [choice(ICONS.plus(), "Create a wallet", "A password, plus Face ID or fingerprint", () => on.create!()),
           choice(ICONS.key(), "I already have a wallet", "Your 12 or 24 recovery words", () => on.restore!())]
         : [choice(ICONS.wallet(), "Use a MAXXING wallet", "Create one, or bring yours back", () => on.wallet())]));
   const divider = socials && walletChoices ? h("p", { className: "or" }, h("span", {}, "or")) : null;

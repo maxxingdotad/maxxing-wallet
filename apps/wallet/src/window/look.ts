@@ -11,7 +11,7 @@ const onChange = () => paint();
 function paint() {
   const mode = resolveMode(current.theme, Boolean(media?.matches));
   const vars = appearanceVars(current, mode);
-  // On the window's own pages only (#app): the wallet's PIN and recovery screens (#wallet-ui) keep MAXXING's look.
+  // On the window's own pages only (#app): the wallet's password and recovery screens (#wallet-ui) keep MAXXING's look.
   const page = document.getElementById("app");
   if (page) {
     for (const [name, value] of Object.entries(vars)) page.style.setProperty(name, value);

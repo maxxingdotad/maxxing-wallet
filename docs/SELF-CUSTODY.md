@@ -37,17 +37,24 @@ Everything below lives in your browser's storage for `wallet.maxxing.ad` (localS
 | What | How it is protected |
 | --- | --- |
 | Recovery phrase | Encrypted with AES-256-GCM under a random 256-bit **data key** made for this wallet. The ciphertext is bound (as additional authenticated data) to the wallet's id and both addresses, so it can't be moved onto another wallet. |
-| Data key, PIN copy | Wrapped with AES-256-GCM under a key derived from your **6-digit PIN**: PBKDF2-HMAC-SHA-256, 600,000 iterations, random 128-bit salt. The PIN itself is never stored. |
-| Data key, passkey copy (optional) | Wrapped with AES-256-GCM under a key derived from your **passkey's PRF output** (WebAuthn with user verification required: Face ID, Touch ID, Windows Hello or a security key), through HKDF-SHA-256 bound to the wallet and the credential. |
-| Data key, "stay signed in" copy | Wrapped with AES-256-GCM under a **non-extractable** key the browser keeps in IndexedDB. Page code can use this key but can never read it out. Signing out deletes it. |
+| Master key (keyring), password copy | One random master key for the device. It is wrapped with AES-256-GCM under a key derived from your **password**: PBKDF2-HMAC-SHA-256, 600,000 iterations, random salt. One password opens every wallet on the device. The password itself is never stored. |
+| Data key | Wrapped with AES-256-GCM under the master key. |
+| Data key, passkey copy (optional) | The wallet's data key, wrapped with AES-256-GCM under a key derived from your **passkey's PRF output** (WebAuthn with user verification required: Face ID, Touch ID, Windows Hello or a security key), through HKDF-SHA-256 bound to the wallet and the credential. |
+| Data key and master key, "stay signed in" copies | Each wrapped with AES-256-GCM under a **non-extractable** key the browser keeps in IndexedDB. Page code can use this key but can never read it out. Signing out deletes it. |
 | Keys while the wallet is open | In memory only, inside the wallet's page. When you sign out, switch wallets or close the page, the key bytes are overwritten with zeros and released. The phrase is a JavaScript string, which can't be overwritten; it is released and left for the browser to reclaim. |
 
-After five wrong PINs you wait 30 seconds, and each further wrong PIN doubles the wait, up to one hour. You are never locked out.
+When you choose the password it must have at least 8 characters, or at least 10 if it is only digits, and common or easy-to-guess
+passwords are refused. A passkey is offered right after you create or restore a wallet. The password always works. If you forget
+it, restore with your recovery phrase.
 
-**What the PIN protects, and what it doesn't.** The PIN keeps the wallet closed to someone who uses your browser after you sign
-out. It does not stop an attacker who has already copied your browser's storage: they can try all one million PINs offline, at a
-cost of 600,000 PBKDF2 rounds per try. Keep your device and browser profile secure, and keep your recovery phrase offline. A
-passkey adds a hardware-backed way in, but the PIN copy always remains.
+A wrong password doesn't make the next try wait. Every try costs the full key derivation (600,000 PBKDF2 rounds). You are never
+locked out.
+
+**What the password protects, and what it doesn't.** The password keeps the wallet closed to someone who uses your browser after
+you sign out. It does not stop an attacker who has already copied your browser's storage: they can guess passwords offline, at a
+cost of 600,000 PBKDF2 rounds per try, so how long it takes depends on how strong your password is. Choose a long, unique one,
+keep your device and browser profile secure, and keep your recovery phrase offline. A passkey adds a hardware-backed way in, but
+the password copy always remains.
 
 ## You approve every signature
 
@@ -62,7 +69,7 @@ screen can't show faithfully is refused.
 [`packages/core/src/review.ts`](../packages/core/src/review.ts)
 
 **One-tap trading (optional, off by default).** For fast trading on maxxing.ad, you can turn on one-tap trading for a wallet in
-the wallet's own settings, after entering your PIN. While it is on and that wallet is open, maxxing.ad's requests are signed
+the wallet's own settings, after entering your password. While it is on and that wallet is open, maxxing.ad's requests are signed
 without a prompt. It never applies to other sites. The setting is stored per wallet on your device, and you can turn it off with
 one tap. Nothing maxxing.ad sends can turn it on; only the wallet's own screen can.
 [`packages/core/src/approvals.ts`](../packages/core/src/approvals.ts)
@@ -80,7 +87,7 @@ one tap. Nothing maxxing.ad sends can turn it on; only the wallet's own screen c
 | The unsigned transaction and your address, for a balance check and a simulated preview | MAXXING's read-only RPC relay | When the wallet window shows you a transaction |
 | A request for public display settings (today, the MAXXING website address). It carries nothing about you or your wallet. | MAXXING's API | Opening the Connected apps page on a device with no wallet |
 
-**Never sent:** the recovery phrase, any private key, the data key, the PIN, the passkey's PRF output, or the encrypted vault.
+**Never sent:** the recovery phrase, any private key, the data key, the master key, the password, the passkey's PRF output, or the encrypted vault.
 There is no server-side backup of your wallet. Linking a social account links your **addresses** only, and a new device restores
 from your recovery phrase.
 
@@ -143,10 +150,10 @@ Three of them check the claims on this page directly:
   secret in readable form. It also fails if any core file references the network, the console, other windows or workers.
 - [`apps/wallet/tests/no-leak.test.ts`](../apps/wallet/tests/no-leak.test.ts) runs every request the wallet window can send while
   a wallet is open and records URLs, headers and bodies, text and binary. It fails if any of them carries the phrase, a key or the
-  PIN, and it fails if a file starts using the network, other windows or workers without being reviewed.
+  password, and it fails if a file starts using the network, other windows or workers without being reviewed.
 - [`apps/wallet/tests/consent.test.ts`](../apps/wallet/tests/consent.test.ts) checks that by default every kind of signature is
   shown and approved first, that declining signs nothing, that what was approved is what was signed, and that one-tap trading can
-  be turned on only from the wallet's own screen with the PIN.
+  be turned on only from the wallet's own screen with the password.
 
 **Watch the network.** Open `wallet.maxxing.ad` with your browser's developer tools on the Network tab and use the wallet. Your
 browser enforces the pages' Content-Security-Policy, set in [`apps/wallet/vercel.json`](../apps/wallet/vercel.json):

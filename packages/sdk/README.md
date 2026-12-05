@@ -195,7 +195,7 @@ Supports `standard:connect` (including `silent`), `standard:disconnect`, `standa
 
 Turn on sign-in methods on your app's **Sign-in methods** tab at [developers.maxxing.ad](https://developers.maxxing.ad). The wallet
 window then offers "Continue with …" for each one, with "Use a MAXXING wallet" below. A person who signs in with a provider gets
-one MAXXING wallet for your app, created on their device behind a PIN.
+one MAXXING wallet for your app, created on their device behind a password.
 
 - **MAXXING's sign-in app or your own.** Each method can use MAXXING's provider app (quickest) or your own OAuth client, so
   Google, X or TikTok shows *your* app's name and logo. For your own client, add the redirect URL shown on the card
@@ -240,7 +240,7 @@ user.accounts; // verified accounts they signed in with
 Public keys: `https://api.maxxing.ad/v1/wallet-apps/.well-known/jwks.json`. Any JWT library that supports EdDSA can check the
 token too (issuer `https://api.maxxing.ad`, audience your app id).
 
-`wallet.connect()` never asks for the PIN. `signIn()` opens the wallet if needed, so you always get a token.
+`wallet.connect()` never asks for the password. `signIn()` opens the wallet if needed, so you always get a token.
 
 ## Connect button
 
@@ -327,7 +327,7 @@ granted.expiresAt; // ms
 - **When it ends:** at `expiresAt`, when the person turns it off on their Connected apps page, when they disconnect your app, or
   when you call `wallet.revokePermissions()`. Asking again replaces it, with nothing spent.
 - Spend counts when the wallet signs. The wallet window still opens for each transaction and closes on its own; it needs the
-  wallet unlocked on the device (otherwise it asks for the PIN, as usual). Networks and tokens the wallet doesn't know are
+  wallet unlocked on the device (otherwise it asks for the password, as usual). Networks and tokens the wallet doesn't know are
   refused (`PERMISSION_NETWORK_UNKNOWN`, `PERMISSION_TOKEN_UNKNOWN`), so every limit is shown with its real amount.
 
 ## Pay your users' gas

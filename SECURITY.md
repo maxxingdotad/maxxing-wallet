@@ -28,16 +28,16 @@ Please don't open a public issue or share the details anywhere until a fix is re
 In scope:
 
 - `@maxxing/wallet-sdk` ([`packages/sdk`](packages/sdk));
-- `@maxxing/wallet-core` ([`packages/core`](packages/core)): the recovery phrase, the PIN and passkey vault, signing, and the
+- `@maxxing/wallet-core` ([`packages/core`](packages/core)): the recovery phrase, the password and passkey vault, signing, and the
   checks behind the approval screen;
 - the wallet window at `wallet.maxxing.ad` ([`apps/wallet`](apps/wallet));
-- anything that contradicts [Self-custody](docs/SELF-CUSTODY.md), such as a way for a recovery phrase, key or PIN to leave the
+- anything that contradicts [Self-custody](docs/SELF-CUSTODY.md), such as a way for a recovery phrase, key or password to leave the
   device, or for MAXXING or a website to get a signature the user didn't approve;
 - the public APIs the SDK calls at `api.maxxing.ad`.
 
 Out of scope:
 
-- the limits that [Self-custody](docs/SELF-CUSTODY.md) and the [threat model](docs/THREAT-MODEL.md) already state, such as offline PIN guessing against a copied browser
+- the limits that [Self-custody](docs/SELF-CUSTODY.md) and the [threat model](docs/THREAT-MODEL.md) already state, such as offline guessing of a weak password against a copied browser
   profile, or one-tap trading behaving as described once a user turns it on;
 - issues that need a device or browser that is already compromised;
 - missing best-practice headers with no demonstrated impact.

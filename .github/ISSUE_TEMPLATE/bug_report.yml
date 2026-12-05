@@ -7,7 +7,7 @@ body:
       value: |
         Thanks for reporting a bug. If it could put someone's funds or keys at risk, don't file it here: follow [SECURITY.md](https://github.com/maxxingdotad/maxxing-wallet/blob/main/SECURITY.md) instead.
 
-        Never paste a recovery phrase, private key, PIN, app secret or webhook secret into an issue.
+        Never paste a recovery phrase, private key, password, app secret or webhook secret into an issue.
   - type: dropdown
     id: part
     attributes:

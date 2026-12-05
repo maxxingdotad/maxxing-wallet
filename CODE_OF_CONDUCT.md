@@ -22,4 +22,4 @@ and respectful.
 MAXXING maintains this repository and may edit, hide or remove content, and block accounts that don't follow this code. To report
 a problem, email support@maxxing.ad. Reports are handled in confidence.
 
-MAXXING staff will never ask for your recovery phrase, private key or PIN, in an issue, by email or anywhere else.
+MAXXING staff will never ask for your recovery phrase, private key or password, in an issue, by email or anywhere else.

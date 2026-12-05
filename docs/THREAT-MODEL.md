@@ -13,10 +13,10 @@ it: see [SECURITY.md](../SECURITY.md) or [developers.maxxing.ad/security](https:
 | --- | --- |
 | MAXXING taking, freezing or restoring your keys | Someone who has your recovery phrase |
 | A website signing something you didn't approve | Malware on your device, or a browser that is already compromised |
-| A website reading your keys, phrase or PIN | Someone who copies your browser's storage and guesses your PIN offline |
+| A website reading your keys, phrase or password | Someone who copies your browser's storage and guesses a weak password offline |
 | A leak of MAXXING's servers or database exposing your keys | Losing your phrase and your device at the same time |
 | A changed SDK package on npm going unnoticed | What you approve yourself, including one-tap trading and app permissions you turned on |
-| Someone using your browser after you sign out, without your PIN | A tampered `wallet.maxxing.ad` deployment, for web users (see "The code you run") |
+| Someone using your browser after you sign out, without your password | A tampered `wallet.maxxing.ad` deployment, for web users (see "The code you run") |
 
 ## Keys stay on your device
 
@@ -30,20 +30,23 @@ in memory inside the wallet's own page while you use it. MAXXING has no copy and
 - **Not protected:** if your device runs malware that reads the screen, the keyboard or the browser's memory, it can steal what you
   type or see. No web wallet can defend against a compromised device.
 
-## PIN and passkey
+## Password and passkey
 
-The wallet is locked with a 6-digit PIN, and optionally a passkey (Face ID, Touch ID, Windows Hello or a security key). The PIN is
-never stored; it unlocks a key that unlocks your vault. After five wrong PINs you wait, and the wait doubles with each further wrong
-PIN, up to an hour.
+The wallet opens with a password. One password opens every wallet on the device. When you choose it, it must have at least 8
+characters (at least 10 if it is only digits), and common or easy-to-guess passwords are refused. The password is never stored. It
+is turned into a key with PBKDF2-SHA-256 (600,000 iterations), and that key wraps the device's master key. The master key wraps each
+wallet's data key. A passkey (Face ID, Touch ID, Windows Hello or a security key, through WebAuthn PRF) can open a wallet instead.
+The wallet offers one right after you create or restore a wallet. The password always works.
 
-- **Protected:** someone who picks up your device after you sign out can't open the wallet without the PIN or passkey, and can't
-  guess quickly in the app.
-- **Not protected, by choice: offline PIN guessing.** Someone who copies your browser's storage (for example from a stolen,
-  unlocked laptop, a backup of your browser profile, or malware) can try all one million PINs on their own computer, where the wait
-  doesn't apply. Each try costs 600,000 rounds of PBKDF2, so this takes real effort, but a short PIN can't make it impossible. We
-  accept this to keep the wallet quick to open. Protect your device and browser profile, and use a passkey as your everyday way in.
-- **Not protected:** a passkey adds a hardware-backed way in, but the PIN copy always remains, so a passkey does not remove the
+- **Protected:** someone who picks up your device after you sign out can't open the wallet without the password or passkey.
+- **Protected:** guessing in the app is slow, because every try costs the full key derivation (600,000 rounds of PBKDF2).
+- **Not protected: offline guessing of a weak password.** Someone who copies your browser's storage (for example from a stolen,
+  unlocked laptop, a backup of your browser profile, or malware) can try passwords on their own computer. A wrong try doesn't make
+  the next one wait, and the 600,000 rounds are the only cost per try. How long this takes depends on how strong your password is,
+  so a long, unique password is what keeps it out of reach. Protect your device and browser profile too.
+- **Not protected:** a passkey adds a hardware-backed way in, but the password always works, so a passkey does not remove the
   offline-guessing risk above.
+- **Forgot your password:** restore with your recovery phrase.
 
 ## A new device restores from your phrase
 
@@ -72,7 +75,7 @@ can't show faithfully is refused.
 ## One-tap trading has limits
 
 One-tap trading lets maxxing.ad's trades be signed without a prompt. It is off by default, can be turned on only from the wallet's
-own screen with your PIN, and only for maxxing.ad, never for other sites.
+own screen with your password, and only for maxxing.ad, never for other sites.
 
 - **Limited in time:** you choose 1 hour, 24 hours or 7 days, never longer. After that every request asks again.
 - **Limited in money:** a daily limit in dollar coins (USDC, USDT, USDG): $500 unless you pick $100, $2,000 or $10,000. A request
@@ -100,7 +103,7 @@ connect to and when you sign with them (as counts for each app's developer); tra
 RPC relay; and, if you use social sign-in, which social account you linked to which addresses. Everything on a public blockchain is
 public to everyone, MAXXING included.
 
-**MAXXING's servers can't see:** your recovery phrase, private keys, PIN, passkey secret or encrypted vault. None of them is ever
+**MAXXING's servers can't see:** your recovery phrase, private keys, password, passkey secret or encrypted vault. None of them is ever
 sent. The wallet's tests fail if any request carries them.
 
 ## The code you run

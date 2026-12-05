@@ -22,6 +22,7 @@
     "./review": "./src/review.ts",
     "./request-view": "./src/request-view.ts",
     "./sign-in": "./src/sign-in.ts",
+    "./password": "./src/password.ts",
     "./simulation": "./src/simulation.ts",
     "./chains": "./src/chains.ts",
     "./app-links": "./src/app-links.ts",

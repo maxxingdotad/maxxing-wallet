@@ -131,17 +131,17 @@ test("approval screens say what each request is", () => {
   assert.ok(permit.warnings.length);
 });
 
-test("the frame signs only through consent, and one-tap can only be turned on from the wallet's own screen with the PIN", () => {
+test("the frame signs only through consent, and one-tap can only be turned on from the wallet's own screen with the password", () => {
   const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
   assert.match(main, /isSigningMethod\(request\.method\) \? withConsent\(/, "every signing method goes through consent");
   assert.doesNotMatch(main, /setOneTap/, "no app request can change one-tap");
   const screens = readFileSync(new URL("../src/ui/screens.tsx", import.meta.url), "utf8");
-  assert.match(screens, /checkPlatformPin\(pin\); setOneTap\(active\.id, true, duration, Date\.now\(\), limit\)/, "turning it on takes the PIN, a chosen time and a daily limit");
+  assert.match(screens, /checkPlatformPin\(pin\); setOneTap\(active\.id, true, duration, Date\.now\(\), limit\)/, "turning it on takes the password, a chosen time and a daily limit");
   const consent = readFileSync(new URL("../src/consent.ts", import.meta.url), "utf8");
   assert.match(consent, /!spend\.unbounded && useOneTapAllowance\(walletId, spend\.cents\)\) return sign\(params\)/, "one-tap signs only within the daily limit");
-  // Private keys: only the wallet's own export screen shows them, after a warning, a tick and the PIN; no request can read them.
+  // Private keys: only the wallet's own export screen shows them, after a warning, a tick and the password; no request can read them.
   assert.doesNotMatch(main, /revealPlatformPrivateKeys/, "no app request can read the private keys");
   const exportScreen = screens.slice(screens.indexOf("function ExportKeys"), screens.indexOf("function SecretKey"));
   assert.match(exportScreen, /disabled=\{!sure\}/, "Continue stays off until the box is ticked");
-  assert.match(exportScreen, /<CurrentPin [^>]*onPin=\{async pin => setKeys\(await vault\.revealPlatformPrivateKeys\(pin\)\)\}/, "the keys come only with the PIN");
+  assert.match(exportScreen, /<CurrentPassword [^>]*onPassword=\{async password => setKeys\(await vault\.revealPlatformPrivateKeys\(password\)\)\}/, "the keys come only with the password");
 });

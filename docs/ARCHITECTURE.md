@@ -6,7 +6,7 @@ browser. Everything else receives addresses and signatures.
 | Part | Runs on | Holds keys | Role |
 | --- | --- | --- | --- |
 | SDK (`packages/sdk`) | Your app's pages and your server | No | Gives your app a standard provider, opens the wallet window when a request needs the user, and verifies sign-ins on your server. |
-| Wallet window (`apps/wallet`) | `wallet.maxxing.ad` | Yes, in memory while open | The pages that hold the wallet: create or restore, PIN, approval screen, connected apps. |
+| Wallet window (`apps/wallet`) | `wallet.maxxing.ad` | Yes, in memory while open | The pages that hold the wallet: create or restore, password, approval screen, connected apps. |
 | Wallet core (`packages/core`) | Inside the wallet window | Yes, encrypted at rest | Key derivation, the encrypted vault, signing, and building what the approval screen shows. Makes no network calls. |
 
 ## How the parts connect

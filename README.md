@@ -10,19 +10,19 @@ are used there to sign. MAXXING has no copy of them and cannot restore them.
 | Folder | Package | What it is | License |
 | --- | --- | --- | --- |
 | [`packages/sdk`](packages/sdk) | `@maxxing/wallet-sdk` | Lets people use their MAXXING wallet in your app: an EIP-1193 provider (announced with EIP-6963), a Solana Wallet Standard wallet, sign-in, the Data API client, the trade widget and server helpers. Published to [npm](https://www.npmjs.com/package/@maxxing/wallet-sdk) with provenance. | MIT |
-| [`packages/core`](packages/core) | `@maxxing/wallet-core` | The key code: the recovery phrase, the PIN and passkey vault, EVM and Solana signing, and what the approval screen shows. Not published; the wallet window uses it. | BUSL-1.1 |
-| [`apps/wallet`](apps/wallet) | `@maxxing/wallet-frame` | The wallet window at `wallet.maxxing.ad`: the pages that hold your wallet, ask for your PIN and show each request before you sign. | BUSL-1.1 |
+| [`packages/core`](packages/core) | `@maxxing/wallet-core` | The key code: the recovery phrase, the password and passkey vault, EVM and Solana signing, and what the approval screen shows. Not published; the wallet window uses it. | BUSL-1.1 |
+| [`apps/wallet`](apps/wallet) | `@maxxing/wallet-frame` | The wallet window at `wallet.maxxing.ad`: the pages that hold your wallet, ask for your password and show each request before you sign. | BUSL-1.1 |
 | [`apps/extension`](apps/extension) | `@maxxing/extension` | The MAXXING browser extension: the same self-custodial wallet in your browser's toolbar, for any site. | BUSL-1.1 |
 
 ## Why you can trust it
 
-- **Keys never leave your device.** The phrase is encrypted in your browser with AES-256-GCM. It opens with your PIN, an optional
+- **Keys never leave your device.** The phrase is encrypted in your browser with AES-256-GCM. It opens with your password, an optional
   passkey, or a non-extractable device key while you stay signed in. No secret is ever sent; every request the wallet makes is listed in
   [Self-custody](docs/SELF-CUSTODY.md#what-leaves-your-device).
 - **You approve every signature.** By default, every request from every site opens the wallet's approval screen, and what is
   signed is exactly what the screen showed.
 - **Tests enforce it.** The no-leak tests run the wallet's full lifecycle with the network and console trapped. They fail if a
-  phrase, key or PIN shows up in a request, in the console or in readable form in storage.
+  phrase, key or password shows up in a request, in the console or in readable form in storage.
 - **What still depends on MAXXING is written down.** The trust points are listed in
   [Self-custody](docs/SELF-CUSTODY.md#what-still-depends-on-maxxing), with how to check each one.
 
