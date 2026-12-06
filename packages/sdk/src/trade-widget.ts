@@ -1,8 +1,8 @@
 /**
  * A trade card for any token, for partner sites: price, a live sparkline, buy and sell. The user trades from their own MAXXING
  * wallet (an approval when needed, then the trade, both shown in the wallet first). A live app's earnings wallet becomes the
- * inviter of a trader who has none once their first buy through it lands (off chain), and then earns the inviter share of the
- * fee on their trades. Tokens that trade through MAXXING Cash open the MAXXING token page instead, with your app as the inviter.
+ * inviter of a trader who has none once their first buy through it lands (off chain); once the trader records it on chain, MAXXING's
+ * EVM contracts pay that wallet the referrers' share of the protocol fee on their trades. Tokens that trade through MAXXING Cash open the MAXXING token page instead, with your app as the inviter.
  *
  *   wallet.mountTradeWidget("#trade", { token: "<chainId>:<address>" });
  *

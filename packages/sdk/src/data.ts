@@ -12,7 +12,8 @@ import { createStream, type BalanceChangeEvent, type SocketFactory, type StreamH
  * No dependencies; works in browsers, Node 18+, Bun, Deno and edge runtimes.
  */
 export type Origin = "maxxing" | "external";
-export type TokenType = "standard" | "split" | "dividend" | "social" | "basket" | "pve";
+/** How a MAXXING coin launched: on one network ("unified") or as the same coin on several ("omnichain"). Every coin follows one model. */
+export type TokenType = "unified" | "omnichain";
 /** A decimal number as a string (exact), or null when unknown. */
 export type Decimal = string | null;
 

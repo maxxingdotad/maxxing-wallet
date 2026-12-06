@@ -545,9 +545,10 @@ wallet.mountTradeWidget("#trade", {
 - **Tokens that trade through MAXXING Cash** (outside tokens and Solana) show a button to the MAXXING token page, with your app as
   the inviter.
 - **Earnings.** Set an earnings wallet on your app's **Earnings** tab. When a trader with no inviter makes their first buy through
-  your live app, that wallet becomes their inviter for good once the buy lands. From then on it earns the inviter share of
-  MAXXING's trading fee on every MAXXING trade they make. The Earnings tab shows the current rates. Traders who already have an
-  inviter keep theirs. No extra signature or transaction is needed.
+  your live app, that wallet becomes their inviter for good once the buy lands. On EVM networks with MAXXING contracts the trader
+  records the invite on chain with one gas-free signature in their MAXXING Rewards; from then on the contracts pay your wallet the
+  referrers' share of the protocol fee on their MAXXING coin trades. The Earnings tab shows the current rates. Traders who already
+  have an inviter keep theirs. Your app sends no extra signature or transaction.
 
 **Without the card:** `data.tradeQuote({ token, side: "BUY", wallet, amountUsd: 25 })` (or `POST /v1/public/trade/quote`) returns
 either `transactions` to send from the user's wallet, or `mode: "page"` with a `tradeUrl`. It adds `blockingReason` when the trade

@@ -166,9 +166,8 @@ export const SDK_CHAINS: SdkChain[] = [
     "name": "Sepolia",
     "nativeSymbol": "ETH",
     "testnet": true,
-    "explorerUrl": "https://sepolia.etherscan.org",
+    "explorerUrl": "https://sepolia.etherscan.io",
     "rpcUrls": [
-      "https://rpc.sepolia.org",
       "https://ethereum-sepolia-rpc.publicnode.com",
       "https://1rpc.io/sepolia",
       "https://sepolia.gateway.tenderly.co",

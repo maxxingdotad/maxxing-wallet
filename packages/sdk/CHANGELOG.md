@@ -9,6 +9,23 @@ networks before they reach a numbered release; each such update is then released
 
 Versioning policy: https://developers.maxxing.ad/versioning
 
+## 1.3.0 (2026-12-06)
+
+### Data
+
+- `TokenType` is `"unified" | "omnichain"`, the values the Data API sends: how a MAXXING coin launched, on one network or as the
+  same coin on several. The API no longer sends the earlier values (`standard`, `split`, `dividend`, `social`, `basket`, `pve`),
+  so code that still compares against them gets a type error, pointing at checks that can no longer match.
+
+### Networks
+
+- Sepolia's explorer link is `https://sepolia.etherscan.io`, and an RPC that no longer answers is dropped from its list.
+
+### Docs
+
+- The trade widget's earnings: on EVM networks with MAXXING contracts, the trader records the invite on chain with one gas-free
+  signature, and the contracts pay your earnings wallet the referrers' share of the protocol fee on their MAXXING coin trades.
+
 ## 1.2.0 (2026-12-06)
 
 ### Data

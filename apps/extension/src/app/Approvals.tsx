@@ -136,13 +136,17 @@ export function ApprovalsView({ account, onBack, toast }: { account: { evm: stri
   for (const a of mine) groups.set(a.networkId, [...(groups.get(a.networkId) ?? []), a]);
   const loading = !live || !scanned;
   const scannerOn = !!scanned && (scanned.answered.size > 0 || scanned.failed.length > 0);
+  // What this wallet gave itself on the networks the scanner could not read: listed below, or there is none to list.
+  const mineUnscanned = mine.filter(a => !scanned?.answered.has(a.networkId)).length;
+  const mineScanned = mine.length - mineUnscanned;
+  const partial = !!scanned && scanned.failed.length > 0;
   return <div className="popup"><div className="backdrop" />
     <PageHead title="Approvals" onBack={onBack} right={prefs && <NetworkButton selected={prefs.network} onOpen={() => setPicking(true)} />} />
     <div className="scroll" data-testid="approvals">
       <p className="receive-note" style={{ margin: "0 4px 10px" }}>Who may spend your tokens, still open on chain. Take back any you don't use.</p>
       {loading ? <Busy text="Reading approvals from the networks…" /> : <>
         {scannerOn && <section data-testid="approval-scan">
-          {scanned!.items.length === 0 && mine.length === 0 && <div className="card empty"><ShieldCheck size={22} style={{ display: "block", margin: "0 auto 8px", color: "var(--muted)" }} />No open approvals found. When you let an app spend a token, it shows here and you can take it back.</div>}
+          {scanned!.items.length === 0 && mineScanned === 0 && scanned!.answered.size > 0 &&<div className="card empty"><ShieldCheck size={22} style={{ display: "block", margin: "0 auto 8px", color: "var(--muted)" }} />{partial ? "No open approvals found on the networks that answered." : "No open approvals found."} When you let an app spend a token, it shows here and you can take it back.</div>}
           {groupByRisk(scanned!.items).map(group => <div key={group.risk} className="risk-group" data-risk={group.risk}>
             <div className={`day-head ${group.risk.toLowerCase()}`}>{riskTitle(group.risk)}</div>
             <div className="card rows">{group.items.map(a => {
@@ -156,7 +160,7 @@ export function ApprovalsView({ account, onBack, toast }: { account: { evm: stri
               </div>;
             })}</div>
           </div>)}
-          {scanned!.failed.length > 0 && <p className="receive-note" style={{ margin: "8px 4px 0" }}>The scanner couldn't read {scanned!.failed.join(", ")} right now. {mine.length > 0 ? "Approvals this wallet gave there are still listed below." : "This wallet gave none there itself."}</p>}
+          {scanned!.failed.length > 0 && <p className="receive-note" style={{ margin: "8px 4px 0" }}>The scanner couldn't read {scanned!.failed.join(", ")} right now. {mineUnscanned > 0 ? "Approvals this wallet gave there are listed below." : "This wallet has given none there itself; approvals given from elsewhere show once it answers."}</p>}
         </section>}
         {mine.length > 0 && <>
           {scannerOn && <div className="day-head" style={{ marginTop: 16 }}>Given from this wallet</div>}

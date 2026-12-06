@@ -523,19 +523,14 @@ export const KNOWN_EVM_TOKENS: Record<string, KnownToken[]> = {
   ],
   "eip155:84532": [
     {
-      "address": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
-      "symbol": "USDC",
+      "address": "0x81f959dec4239527f1cc17c56d9e2c2cae77d60a",
+      "symbol": "TUSD",
       "decimals": 6
     },
     {
       "address": "0x5e2CDcF3542dF5bc0020d34107Dafb6Eca428bfF",
       "symbol": "TNVDA",
       "decimals": 18
-    },
-    {
-      "address": "0x81F959DEC4239527f1Cc17C56D9E2C2CAE77d60a",
-      "symbol": "TUSD",
-      "decimals": 6
     }
   ],
   "eip155:11155111": [
