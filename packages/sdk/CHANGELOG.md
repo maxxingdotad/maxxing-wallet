@@ -9,6 +9,20 @@ networks before they reach a numbered release; each such update is then released
 
 Versioning policy: https://developers.maxxing.ad/versioning
 
+## 1.2.0 (2026-12-06)
+
+### Data
+
+- Wallet PnL on the Data API client:
+  - `data.wallet(address).portfolio(query)`: totals across every chain and each position's cost basis, average cost, realized and
+    unrealized PnL, first buy and holding time.
+  - `data.wallet(address).pnl()` and `.labels()`: a wallet's PnL page (per chain, best positions, recent trades) and its labels.
+  - `data.topTraders(ref)` and `data.holderPnl(ref)`: a token's most profitable wallets, and its holders with their PnL.
+- New exported types: `WalletPortfolio`, `WalletPnl`, `PnlPosition`, `PnlSummary`, `WalletLabel`, `TokenWalletPnl`.
+- `Holder` has `kind` ("trader" or "creatorLock") and `lock` (`creator`, `unlockAt`, `vestEnd`): a token's holder list marks the box
+  holding the creator's locked first buy instead of showing it as a trader. `data.holderPnl(ref)` rows carry the same two fields.
+- `WalletBalances.source` is always `"maxxing"`: every balance comes from MAXXING's own index.
+
 ## 1.1.1 (2026-12-05)
 
 ### Sign-in

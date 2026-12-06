@@ -9,6 +9,8 @@ import { CustomTag } from "./Networks";
 import { assetKey, listAssets, spamCount, verifiedAssets, trustOf, type AssetPrefs, type AssetRef, type ListedAsset } from "../lib/assets";
 import { assetPrefs } from "../lib/store";
 import { rpc } from "../lib/rpc";
+import { pnlKey, pnlNumber, signedPct, signedUsd } from "../lib/pnl";
+import type { PnlPosition } from "@maxxing/wallet-sdk";
 
 /** The header's network button: "All networks" or the chosen chain, with its logo. */
 export function NetworkButton({ selected, onOpen }: { selected: string; onOpen: () => void }) {
@@ -71,8 +73,9 @@ export function TrustMark({ trust }: { trust: "verified" | "unverified" | "spam"
 }
 
 /** Home's tokens: held ones and each network's defaults at 0, marked; spam counted, hidden unless shown. */
-export function AssetList({ shown, holdings, prefs, hideBalances, pending, onOpen, onManage, onShowSpam }: {
+export function AssetList({ shown, holdings, prefs, hideBalances, pending, pnl, onOpen, onManage, onShowSpam }: {
   shown: Network[]; holdings: Holding[]; prefs: AssetPrefs; hideBalances?: boolean; /** Balances still being read: rows show, amounts wait. */ pending?: boolean;
+  /** Each held token's PnL (lib/pnl.ts); a token without one shows none. */ pnl?: Map<string, PnlPosition>;
   onOpen: (h: Holding) => void; onManage: () => void; onShowSpam: () => void;
 }) {
   // Held value first; then the registry's network order, each network's coin before its tokens.
@@ -88,10 +91,13 @@ export function AssetList({ shown, holdings, prefs, hideBalances, pending, onOpe
     <div className="card rows" data-testid="asset-list">{items.map(a => {
       const n = byId.get(a.ref.networkId);
       const h = a.held ?? asHolding(a, n);
+      const position = a.held && !hideBalances ? pnl?.get(pnlKey(a.ref.networkId, a.ref.address)) : undefined;
+      const gain = pnlNumber(position?.totalPnlUsd);
       return <button type="button" key={a.key} className="row asset-row" data-trust={a.trust} style={{ width: "100%", textAlign: "left" }} onClick={() => onOpen(h)}>
         <span className="token-stack"><TokenLogo symbol={a.ref.symbol} size={36} verified={a.trust === "verified"} />{n && <span className="badge-logo"><ChainLogo networkId={n.networkId} name={n.name} size={15} /></span>}</span>
         <div className="main"><b>{a.ref.name} <TrustMark trust={a.trust} /></b><small className="num">{hideBalances ? "••••" : pending && !a.held ? a.ref.symbol : `${a.held?.amount ?? "0"} ${a.ref.symbol}`} · {n && networkLabel(n)}</small></div>
-        <div className="end">{pending && !a.held && !hideBalances ? <span className="sk sk-line" style={{ width: 56, height: 14 }} aria-label="Reading balance" /> : <b className="num">{hideBalances ? "••••" : a.held ? (a.held.priced === false ? "—" : usd(a.held.usd)) : "$0.00"}</b>}{a.held?.priced === false && <small>no price yet</small>}</div>
+        <div className="end">{pending && !a.held && !hideBalances ? <span className="sk sk-line" style={{ width: 56, height: 14 }} aria-label="Reading balance" /> : <b className="num">{hideBalances ? "••••" : a.held ? (a.held.priced === false ? "—" : usd(a.held.usd)) : "$0.00"}</b>}{a.held?.priced === false && <small>no price yet</small>}
+          {a.held?.priced !== false && gain !== null && <small className={`num ${gain >= 0 ? "up-text" : "down-text"}`} data-testid="asset-pnl">{signedUsd(gain)}{position!.pnlPct !== null ? ` · ${signedPct(position!.pnlPct)}` : ""}</small>}</div>
       </button>;
     })}</div>
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "8px 2px" }}>

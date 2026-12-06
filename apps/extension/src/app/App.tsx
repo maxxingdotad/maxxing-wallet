@@ -12,6 +12,8 @@ import { SwapView } from "./Swap";
 import * as wallet from "../lib/wallet";
 import { lastPortfolio, portfolio as readPortfolio, shownNetworks, type Portfolio } from "../lib/balances";
 import { followBalances } from "../lib/live";
+import { accountPnl, pnlKey, type Pnl } from "../lib/pnl";
+import type { PnlPosition } from "@maxxing/wallet-sdk";
 import { AssetList, ManageAssets, NetworkButton, NetworkSheet } from "./Assets";
 import { ReceiveView } from "./Receive";
 import { TokenDetail } from "./TokenDetail";
@@ -48,7 +50,7 @@ function Bubble({ w, index }: { w: WalletSummary; index?: number }) {
   return <span className={`rail-bubble${mark.length > 3 ? " small" : ""}`} style={{ ["--c" as string]: a.color }}>{mark}</span>;
 }
 
-type View = { name: "home" } | { name: "old-wallets" } | { name: "manage-assets" } | { name: "token"; holding: Holding; all: Holding[] } | { name: "send"; holding?: Holding } | { name: "receive" } | { name: "swap" } | { name: "activity" } | { name: "settings" } | { name: "export"; kind: "phrase" | "keys" } | { name: "add"; kind: "create" | "import" } | { name: "remove" } | { name: "sites" } | { name: "approvals" } | { name: "change-password" } | { name: "networks" } | { name: "network"; networkId: string } | { name: "add-network" };
+type View = { name: "home" } | { name: "old-wallets" } | { name: "manage-assets" } | { name: "token"; holding: Holding; all: Holding[]; pnl?: PnlPosition | null } | { name: "send"; holding?: Holding } | { name: "receive" } | { name: "swap" } | { name: "activity" } | { name: "settings" } | { name: "export"; kind: "phrase" | "keys" } | { name: "add"; kind: "create" | "import" } | { name: "remove" } | { name: "sites" } | { name: "approvals" } | { name: "change-password" } | { name: "networks" } | { name: "network"; networkId: string } | { name: "add-network" };
 
 export function App({ mode }: { mode: "popup" | "panel" | "tab" }) {
   const [snap, setSnap] = useState<wallet.WalletSnapshot | null>(null);
@@ -82,7 +84,7 @@ export function App({ mode }: { mode: "popup" | "panel" | "tab" }) {
 
   switch (view.name) {
     case "manage-assets": return frame(<ManageAssetsLoader account={active} onBack={() => go({ name: "home" })} />);
-    case "token": return frame(<TokenDetail holding={view.holding} all={view.all} onBack={() => go({ name: "home" })} onSend={h => go({ name: "send", holding: h })} onReceive={() => go({ name: "receive" })} onSwap={() => go({ name: "swap" })} />);
+    case "token": return frame(<TokenDetail holding={view.holding} all={view.all} pnl={view.pnl ?? null} onBack={() => go({ name: "home" })} onSend={h => go({ name: "send", holding: h })} onReceive={() => go({ name: "receive" })} onSwap={() => go({ name: "swap" })} />);
     case "send": return frame(<SendView holding={view.holding} account={active} onBack={() => go({ name: "home" })} toast={showToast} />);
     case "receive": return frame(<ReceiveView account={active} onBack={() => go({ name: "home" })} toast={showToast} />);
     case "swap": return frame(<SwapView account={active} onTab={onTab} toast={showToast} />);
@@ -94,7 +96,7 @@ export function App({ mode }: { mode: "popup" | "panel" | "tab" }) {
     case "add-network": return frame(<AddNetwork onBack={() => go({ name: "networks" })} onAdded={networkId => go({ name: "network", networkId })} toast={showToast} />);
     case "change-password": return frame(<ChangePassword onDone={() => go({ name: "settings" })} toast={showToast} />);
     case "sites": return frame(<ConnectedSites snap={snap} onBack={() => go({ name: "settings" })} toast={showToast} />);
-    case "approvals": return frame(<ApprovalsView account={{ evm: active.evm }} onBack={() => go({ name: "settings" })} toast={showToast} />);
+    case "approvals": return frame(<ApprovalsView account={{ evm: active.evm, solana: active.solana }} onBack={() => go({ name: "settings" })} toast={showToast} />);
     case "remove": return frame(<RemoveWallet backedUp={active.backedUp} onClose={() => go({ name: "settings" })} onRemoved={() => { refresh(); go({ name: "home" }); }} />);
     default: return frame(<HomeView snap={snap} active={active} go={go} onTab={onTab} onChanged={refresh} toast={showToast} />);
   }
@@ -176,6 +178,8 @@ function OldWallet({ wallet: w, others, onDone, onBack }: { wallet: { id: string
 
 function HomeView({ snap, active, go, onTab, onChanged, toast }: { snap: wallet.WalletSnapshot; active: wallet.WalletSnapshot["accounts"][number]; go: (v: View) => void; onTab: (t: DockTab) => void; onChanged: () => void; toast: (t: string) => void }) {
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
+  // Profit and loss (lib/pnl.ts): read beside the balances, never holding them up; null shows none.
+  const [pnl, setPnl] = useState<Pnl | null>(null);
   const [loading, setLoading] = useState(false);
   const [sheet, setSheet] = useState(false), [rail, setRail] = useState(false);
   const [prefs, setPrefs] = useState<Settings | null>(null);
@@ -196,6 +200,7 @@ function HomeView({ snap, active, go, onTab, onChanged, toast }: { snap: wallet.
       const s = await settingsStore.read(); setPrefs(s);
       setAssetChoices(await assetPrefsStore.read());
       const who = { evm: active.evm, solana: active.solana };
+      void accountPnl(who, force).then(p => { if (mine === asked.current) setPnl(p); });
       const last = await lastPortfolio(who, s.showTestnets, s.network);
       if (mine !== asked.current) return;
       setPortfolio(last?.portfolio ?? null);
@@ -203,7 +208,7 @@ function HomeView({ snap, active, go, onTab, onChanged, toast }: { snap: wallet.
       if (mine === asked.current) setPortfolio(fresh);
     } finally { if (mine === asked.current) setLoading(false); }
   }, [active.evm, active.solana]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { setPnl(null); void load(); }, [load]);
   // Live balances: a new block with a change for this account, a push from MAXXING's webhooks, or this window coming back reads
   // the balances again (lib/live.ts). Only the networks on screen are checked.
   const shownKey = prefs ? `${prefs.showTestnets ? 1 : 0}|${prefs.network}` : "";
@@ -238,7 +243,9 @@ function HomeView({ snap, active, go, onTab, onChanged, toast }: { snap: wallet.
       </div>
     </header>
     <div className="scroll">
-      <Orbit hidden={!!prefs?.hideBalances} total={portfolio?.totalUsd ?? 0} change={null} shares={[...byChain.values()]} note={!portfolio ? "Reading your balances…" : portfolio.source === "chain" ? "USD shown for stablecoins" : undefined} />
+      <Orbit hidden={!!prefs?.hideBalances} total={portfolio?.totalUsd ?? 0} change={null} shares={[...byChain.values()]} note={!portfolio ? "Reading your balances…" : portfolio.source === "chain" ? "USD shown for stablecoins" : undefined}
+        /* The account's PnL covers every network: shown with "All networks" only, under a total that covers them all too. */
+        pnl={portfolio && pnl?.totalPnlUsd != null && prefs?.network === "all" ? { usd: pnl.totalPnlUsd, pct: pnl.pnlPct } : null} />
       <div className="actions">
         <button type="button" className="action" onClick={() => go({ name: "send" })}><ActionDisc><ArrowUpRight size={18} /></ActionDisc>Send</button>
         <button type="button" className="action" onClick={() => go({ name: "receive" })}><ActionDisc><ArrowDownLeft size={18} /></ActionDisc>Receive</button>
@@ -253,8 +260,8 @@ function HomeView({ snap, active, go, onTab, onChanged, toast }: { snap: wallet.
       {!active.backedUp && <button type="button" className="nudge" onClick={() => go({ name: "export", kind: "phrase" })}><ShieldCheck size={17} /><span><b>Back up your recovery phrase</b>Your only way back in.</span><i>Back up</i></button>}
       {/* Just the heading: balances update by themselves, and a network that didn't answer is retried quietly. */}
       <div className="section-head"><h2>Tokens</h2></div>
-      {!prefs ? <SkeletonRows count={4} /> : <AssetList shown={shown} holdings={holdings} prefs={assetChoices} pending={!portfolio} hideBalances={!!prefs?.hideBalances}
-        onOpen={h => go({ name: "token", holding: h, all: holdings })} onManage={() => go({ name: "manage-assets" })}
+      {!prefs ? <SkeletonRows count={4} /> : <AssetList shown={shown} holdings={holdings} prefs={assetChoices} pending={!portfolio} hideBalances={!!prefs?.hideBalances} pnl={pnl?.positions}
+        onOpen={h => go({ name: "token", holding: h, all: holdings, pnl: pnl?.positions.get(pnlKey(h.networkId, h.address)) ?? null })}onManage={() => go({ name: "manage-assets" })}
         onShowSpam={async () => { await assetPrefsStore.update(p => ({ ...p, showSpam: true })); setAssetChoices(await assetPrefsStore.read()); }} />}
       {portfolio && holdings.length === 0 && <p className="empty-hint">Nothing held yet. <button type="button" className="link-btn" onClick={() => go({ name: "receive" })}>Receive</button> on any network to see it here.</p>}
     </div>

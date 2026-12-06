@@ -49,7 +49,8 @@ export function Avatar({ account, large }: { account: Pick<Account, "name" | "co
  * The portfolio as an orbit: the total in the middle, each chain a planet on the ring, sized by its share. The ring turns slowly;
  * with reduced motion it stands still.
  */
-export function Orbit({ total, change, shares, note, hidden }: { total: number; change: number | null; shares: { chain: ChainMark; usd: number }[]; note?: string; /** Balances hidden (Settings): the total shows as dots. */ hidden?: boolean }) {
+export function Orbit({ total, change, shares, note, hidden, pnl }: { total: number; change: number | null; shares: { chain: ChainMark; usd: number }[]; note?: string; /** Balances hidden (Settings): the total shows as dots. */ hidden?: boolean;
+  /** The account's total profit or loss and its percentage (lib/pnl.ts), when MAXXING has it. */ pnl?: { usd: number; pct: number | null } | null }) {
   const id = useId().replace(/[^a-z0-9]/gi, "");
   const [whole, cents] = usd(total).split(".");
   // With nothing priced yet, every chain gets an equal place on the ring.
@@ -91,7 +92,9 @@ export function Orbit({ total, change, shares, note, hidden }: { total: number; 
       <div className="balance num" data-testid="total">{hidden ? "$••••" : <><Rolling text={whole!} /><span className="cents"><Rolling text={`.${cents}`} /></span></>}</div>
       {change !== null
         ? <span className={`delta ${change >= 0 ? "up" : "down"}`}>{change >= 0 ? "▲" : "▼"} {Math.abs(change).toFixed(2)}% today</span>
-        : note ? <span className="delta" style={{ color: "var(--muted)", background: "var(--surface-2)" }}>{note}</span> : null}
+        : pnl && !hidden
+          ? <span className={`delta num ${pnl.usd >= 0 ? "up" : "down"}`} data-testid="total-pnl" title="Profit and loss on what you hold and sold, from your trades">{pnl.usd >= 0 ? "▲" : "▼"} {pnl.usd >= 0 ? "+" : "−"}{usd(Math.abs(pnl.usd))}{pnl.pct !== null ? ` (${Math.abs(pnl.pct).toFixed(2)}%)` : ""} PnL</span>
+          : note ? <span className="delta" style={{ color: "var(--muted)", background: "var(--surface-2)" }}>{note}</span> : null}
     </div>
   </div>;
 }

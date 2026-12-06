@@ -13,6 +13,8 @@ import { formatUnits } from "viem";
 import { execute, gaslessAvailable, prepare, quote, status, type Asset, type Prepared, type Quote } from "../lib/relay";
 import { settings } from "../lib/store";
 import { feePercent } from "../lib/swap-fee";
+import { safetyAllows } from "../lib/safety";
+import { SafetyWarnings, usePresign } from "../ui/safety";
 import type * as wallet from "../lib/wallet";
 
 type Account = wallet.WalletSnapshot["accounts"][number];
@@ -148,6 +150,17 @@ export function SwapView({ account, onTab }: { account: Account; onTab: (t: Dock
     return () => { live = false; };
   }, [reviewing, q]);
 
+  // MAXXING's before-sign check, once the review is ready: the deposit transaction, and the token being bought on its own network.
+  // Relay's approval steps are checked against Relay's contracts already (lib/relay.ts), so they aren't sent. Warnings only.
+  const deposit = prepared?.steps.filter(s => s.kind === "transaction").at(-1);
+  const safetyChecks = reviewing && prepared && from && to ? [
+    ...(deposit?.kind === "transaction" && deposit.transaction.to && !from.asset.network.custom ? [{ chainId: from.asset.network.networkId, to: deposit.transaction.to, data: deposit.transaction.data ?? null, token: to.network.networkId === from.asset.network.networkId ? to.address : null }] : []),
+    ...(to.address && !to.network.custom && to.network.networkId !== from.asset.network.networkId ? [{ chainId: to.network.networkId, token: to.address }] : []),
+  ] : null;
+  const safety = usePresign(safetyChecks, prepared ? `${fromKey}>${toKey}:${amount}:${q?.requestId ?? ""}:${prepared.steps.length}` : "");
+  const [acknowledged, setAcknowledged] = useState(false);
+  useEffect(() => setAcknowledged(false), [reviewing, q]);
+
   if (progress) return <div className="popup"><div className="backdrop" /><PageHead title="Swap & bridge" /><Busy text={progress} /></div>;
   if (done) {
     // Relay's own reading, said as it is: delivered, failed, refunded, or still on its way.
@@ -207,6 +220,7 @@ export function SwapView({ account, onTab }: { account: Account; onTab: (t: Dock
           {(q.impactPercent ?? 0) <= -3 && <div className="confirm-warn danger"><AlertTriangle size={15} /><span><b>High price impact: {q.impactPercent?.toFixed(2)}%.</b> You'd get noticeably less than the amount is worth.</span></div>}
           {tokenWarnings.map((w, i) => <div key={i} className="confirm-warn"><AlertTriangle size={15} /><span>{w}</span></div>)}
           {(reviewError || error) && <div className="confirm-warn danger" role="alert"><AlertTriangle size={15} /><span>{reviewError || error}</span></div>}
+          <SafetyWarnings view={safety} acknowledged={acknowledged} onAcknowledge={setAcknowledged} />
         </div>
         {/* The steps, for whoever wants them: opened with the fees. */}
         {details && <div className="swap-steps" data-testid="swap-steps">
@@ -234,7 +248,7 @@ export function SwapView({ account, onTab }: { account: Account; onTab: (t: Dock
           </div>}
           {!details && <div className="quiet-row"><span>{prepared?.gasless ? "No network fee from you" : `${steps.length} signature${steps.length === 1 ? "" : "s"}`}</span><b>through Relay</b></div>}
         </div>
-        <HoldButton label="Swap" busyLabel="Swapping…" disabled={!!reviewError || !prepared} onConfirm={run} />
+        <HoldButton label="Swap" busyLabel="Swapping…" disabled={!!reviewError || !prepared || !safetyAllows(safety, acknowledged)} onConfirm={run} />
       </div>
     </div>;
   }

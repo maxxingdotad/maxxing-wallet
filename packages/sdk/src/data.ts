@@ -32,7 +32,12 @@ export type Price = { id: string; priceUsd: Decimal; change24hPct: Decimal; mark
 export type Interval = "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
 export type Candle = { time: number; open: Decimal; high: Decimal; low: Decimal; close: Decimal; volumeUsd: Decimal };
 export type Trade = { txHash: string | null; time: string | null; side: "buy" | "sell"; trader: string | null; amountUsd: Decimal; priceUsd: Decimal };
-export type Holder = { wallet: string | null; balanceRaw: Decimal; valueUsd: Decimal };
+export type Holder = {
+  wallet: string | null; balanceRaw: Decimal; valueUsd: Decimal;
+  /** "creatorLock": the box holding the creator's locked first buy, not a trader; `lock` says whose tokens they are and when they free. */
+  kind?: "trader" | "creatorLock";
+  lock?: { creator: string | null; unlockAt: string | null; vestEnd: string | null } | null;
+};
 export type Position = {
   token: { id: string; chainId: string | null; address: string | null; name: string; symbol: string; origin: Origin; imageUrl: string | null; decimals: number | null };
   state: "open" | "closed"; balanceRaw: Decimal; priceUsd: Decimal; valueUsd: Decimal; costBasisUsd: Decimal; averageEntryUsd: Decimal;
@@ -50,7 +55,7 @@ export type WalletBalance = {
   id: string; chainId: string; address: string; native: boolean; symbol: string; name: string; imageUrl: string | null;
   balanceRaw: string; decimals: number | null; valueUsd: Decimal;
 };
-export type WalletBalances = Page<WalletBalance> & { wallet: string; totalUsd: string; complete: boolean; source: "codex" | "maxxing" };
+export type WalletBalances = Page<WalletBalance> & { wallet: string; totalUsd: string; complete: boolean; source: "maxxing" };
 export type TradeQuoteInput = {
   token: TokenRef; side: "BUY" | "SELL"; wallet: string;
   /** Buy: USD to spend. Sell: USD worth to sell (or use sellAmountRaw). */
@@ -205,6 +210,46 @@ export type TokenSecurity = {
   source: "self-indexed";
 };
 
+/** A wallet label MAXXING works out from its trades, or a known exchange or bridge address (`detail`: its name). */
+export type WalletLabel = {
+  id: "smart_money" | "top_trader" | "whale" | "sniper" | "bundler" | "bot" | "developer" | "fresh" | "cex" | "bridge" | "insider";
+  name: string;
+  detail?: string;
+};
+
+/**
+ * One token a wallet holds or held, with its cost basis and profit. USD amounts are decimal strings (2 places) or null; raw
+ * amounts are base units. `costedShare` (0–1) is the part of the balance whose cost is known: tokens that arrived before MAXXING's
+ * history count in `valueUsd`, not in PnL.
+ */
+export type PnlPosition = {
+  token: { id: string; chainId: string; address: string; symbol: string | null; name: string | null; decimals: number; imageUrl: string | null };
+  open: boolean; balanceRaw: string; priceUsd: Decimal; valueUsd: Decimal; costBasisUsd: Decimal; avgCostUsd: Decimal;
+  realizedPnlUsd: Decimal; unrealizedPnlUsd: Decimal; totalPnlUsd: Decimal; pnlPct: number | null;
+  boughtUsd: Decimal; soldUsd: Decimal; receivedUsd: Decimal; untrackedProceedsUsd: Decimal; costedShare: number;
+  buys: number; sells: number; transfersIn: number; transfersOut: number; bridgesIn: number; bridgesOut: number;
+  avgHoldSeconds: number | null; firstBuyAt: string | null; firstSeenAt: string | null; lastTradeAt: string | null; closedAt: string | null;
+};
+/** A wallet's totals across every chain. `winRate` is 0–1. */
+export type PnlSummary = {
+  positions: number; openPositions: number; chains: string[];
+  valueUsd: Decimal; costBasisUsd: Decimal; realizedPnlUsd: Decimal; unrealizedPnlUsd: Decimal; totalPnlUsd: Decimal; pnlPct: number | null;
+  boughtUsd: Decimal; soldUsd: Decimal; volumeUsd: Decimal; trades: number; wins: number; losses: number; winRate: number | null;
+  avgHoldSeconds: number | null; firstTradeAt: string | null; lastTradeAt: string | null;
+  best: { chainId: string; token: string; symbol: string | null; pnlUsd: Decimal } | null;
+  worst: { chainId: string; token: string; symbol: string | null; pnlUsd: Decimal } | null;
+};
+export type WalletPortfolio = { wallet: string; summary: PnlSummary; items: PnlPosition[]; nextCursor: string | null; asOf: string };
+export type WalletPnl = {
+  wallet: string; labels: WalletLabel[]; summary: PnlSummary;
+  chains: Array<{ chainId: string; name: string; positions: number; realizedPnlUsd: Decimal; volumeUsd: Decimal; wins: number; losses: number; winRate: number | null }>;
+  topPositions: PnlPosition[];
+  recentTrades: Array<{ chainId: string; token: string; symbol: string | null; decimals: number | null; side: "buy" | "sell"; amountRaw: string; priceUsd: Decimal; valueUsd: Decimal; venue: string | null; txHash: string; logIndex: number; tradedAt: string }>;
+  asOf: string;
+};
+/** A wallet's position in one token, ranked (the token itself is the one asked about). */
+export type TokenWalletPnl = Omit<PnlPosition, "token"> & { rank: number; wallet: string; labels: WalletLabel[] };
+
 export type MaxxingData = {
   chains(): Promise<{ items: Chain[] }>;
   /** Ranked lists: trending, new or by market cap; MAXXING tokens, outside tokens or both. */
@@ -220,6 +265,10 @@ export type MaxxingData = {
   pairs(ref: TokenRef): Promise<{ items: TokenPair[] }>;
   traders(ref: TokenRef, query?: { limit?: number }): Promise<{ items: TokenTrader[] }>;
   security(ref: TokenRef): Promise<TokenSecurity>;
+  /** A token's most profitable wallets, with their labels. The limit is capped by your plan (beyond it: PLAN_LIMIT). */
+  topTraders(ref: TokenRef, query?: { sort?: "pnl" | "realized" | "volume"; limit?: number }): Promise<{ chainId: string; token: string; priceUsd: Decimal; sort: "pnl" | "realized" | "volume"; items: TokenWalletPnl[] }>;
+  /** A token's holders by balance, each with cost basis and PnL. `sharePct`: share of the balances MAXXING tracks, not of supply. */
+  holderPnl(ref: TokenRef, query?: { limit?: number }): Promise<{ chainId: string; token: string; holders: number; items: Array<TokenWalletPnl & { sharePct: number | null; kind?: Holder["kind"]; lock?: Holder["lock"] }> }>;
   clusters(ref: TokenRef, query?: { at?: number | Date }): Promise<{ id: string; chainId: string; address: string; asOf: string; launchAt: string | null; analyzedHolders: number; linkedSupplyPct: number; clusterCount: number; clusters: Array<{ id: number; walletCount: number; combinedSharePct: number; funder: string | null; wallets: string[] }>; edges: Array<{ from: string; to: string; kind: "funder" | "transfer" | "same_block" }>; nodes: Array<{ wallet: string; sharePct: number; valueUsd?: number | null; clusterId: number | null }>; timeline: Array<{ label: string; at: number }>; timelineRange: { minAt: number; maxAt: number; launchAt: number | null; indexedFrom: string | null; ledgerStatus: "idle" | "indexing" | "ready" | "partial" | "error" | "busy" | "off"; ledgerSource: string | null; transferCount: number; isComplete: boolean }; source: "ledger" | "tape" | "live"; dataFreshnessMs: number }>;
   indexStatus(ref: TokenRef): Promise<{ chainId: string; token: string; status: "idle" | "indexing" | "ready" | "partial" | "error" | "busy" | "off"; source: string | null; transferCount: number; firstBlock: number | null; lastBlock: number | null; firstTime: number | null; lastTime: number | null; error: string | null }>;
   triggerIndex(ref: TokenRef): Promise<{ chainId: string; token: string; status: "idle" | "indexing" | "ready" | "partial" | "error" | "busy" | "off"; transferCount: number }>;
@@ -257,6 +306,15 @@ export type MaxxingData = {
     trades(query?: { chain?: string; before?: string; limit?: number }): Promise<Page<{ id: string; chainId: string; token: string; symbol: string | null; side: string; amountRaw: string | null; usdValue: string | null; priceUsd: string | null; venue: string | null; txHash: string | null; occurredAt: string }>>;
     /** Full trader profiler & PnL report card (win rate, diamond-hands score, best/worst token, favorite platforms). */
     profile(): Promise<{ wallet: string; tokensTraded: number; tradeCount: number; volumeUsd: string; realizedPnlUsd: string; winRatePct: number | null; avgHoldSec: number | null; diamondHandsScore: number; bestToken: { chainId: string; address: string; symbol: string | null; realizedPnlUsd: string } | null; worstToken: { chainId: string; address: string; symbol: string | null; realizedPnlUsd: string } | null; favoritePlatforms: Array<{ venue: string; trades: number }> }>;
+    /**
+     * The wallet's portfolio with cost basis and PnL: totals across every chain and a page of positions. Positions beyond your
+     * plan answer PLAN_LIMIT.
+     */
+    portfolio(query?: { chain?: string; state?: "open" | "closed" | "all"; sort?: "value" | "pnl" | "recent"; limit?: number; cursor?: string }): Promise<WalletPortfolio>;
+    /** The wallet's PnL page: totals, labels, PnL per chain, best positions and recent trades. */
+    pnl(): Promise<WalletPnl>;
+    /** The wallet's labels (smart money, whale, sniper, exchange …). Plans without labels answer PLAN_LIMIT. */
+    labels(): Promise<{ wallet: string; labels: WalletLabel[]; stats: Record<string, unknown> | null }>;
   };
   /**
    * A trade for the user's own wallet: the transactions to send (an approval when needed, then the trade), or, for tokens that
@@ -319,6 +377,8 @@ export function createMaxxingData(options: MaxxingDataOptions): MaxxingData {
     pairs: ref => get(`/tokens/${refPath(ref)}/pairs`),
     traders: (ref, query = {}) => get(`/tokens/${refPath(ref)}/traders`, query),
     security: ref => get(`/tokens/${refPath(ref)}/security`),
+    topTraders: (ref, query = {}) => get(`/tokens/${refPath(ref)}/top-traders`, query),
+    holderPnl: (ref, query = {}) => get(`/tokens/${refPath(ref)}/holder-pnl`, query),
     clusters: (ref, query = {}) => get(`/tokens/${refPath(ref)}/clusters`, { at: seconds(query.at) }),
     indexStatus: ref => get(`/tokens/${refPath(ref)}/index`),
     triggerIndex: ref => get(`/tokens/${refPath(ref)}/index`, {}, false, {}),
@@ -368,6 +428,9 @@ export function createMaxxingData(options: MaxxingDataOptions): MaxxingData {
       },
       trades: (query = {}) => get(`/wallets/${encodeURIComponent(address)}/trades`, query),
       profile: () => get(`/wallets/${encodeURIComponent(address)}/profile`),
+      portfolio: (query = {}) => get(`/wallets/${encodeURIComponent(address)}/portfolio`, query),
+      pnl: () => get(`/wallets/${encodeURIComponent(address)}/pnl`),
+      labels: () => get(`/wallets/${encodeURIComponent(address)}/labels`),
     }),
     tradeQuote: input => get("/trade/quote", {}, false, { ...input, token: typeof input.token === "string" ? input.token : tokenId(input.token.chainId, input.token.address) }),
     async *all<T>(page: (cursor?: string) => Promise<Page<T>>, max = 1000) {

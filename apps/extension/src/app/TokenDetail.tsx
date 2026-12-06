@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Check, ChevronLeft, Copy, ExternalLink, MoreVertical } from "lucide-react";
 import { ChainLogo, TokenLogo } from "../ui/logos";
 import { ActionDisc, usd, type Holding } from "../ui/parts";
@@ -7,6 +7,8 @@ import { TrustMark } from "./Assets";
 import { chart, price, type Price, type Range } from "../lib/market";
 import { explorerToken, networkLabel, networks } from "../lib/chains";
 import { trustOf, verifiedAssets } from "../lib/assets";
+import { heldFor, pnlNumber, signedPct, signedUsd } from "../lib/pnl";
+import type { PnlPosition } from "@maxxing/wallet-sdk";
 
 type Point = { time: number; close: number };
 const RANGE_ORDER: Range[] = ["1H", "1D", "1W", "1M", "All"];
@@ -68,8 +70,9 @@ function PriceChart({ points, up, scrub, onScrub }: { points: Point[]; up: boole
  * A token: its price, a chart across the whole screen (an hour to all time) that can be read at any moment by dragging, what you
  * hold of it on each network, and Send, Receive and Swap. All networks' holdings of the same symbol show together.
  */
-export function TokenDetail({ holding, all, onBack, onSend, onReceive, onSwap }: {
-  holding: Holding; all: Holding[]; onBack: () => void; onSend: (h: Holding) => void; onReceive: () => void; onSwap: () => void;
+export function TokenDetail({ holding, all, pnl, onBack, onSend, onReceive, onSwap }: {
+  holding: Holding; all: Holding[]; /** This token's position with cost basis and PnL (lib/pnl.ts), when MAXXING has it. */ pnl?: PnlPosition | null;
+  onBack: () => void; onSend: (h: Holding) => void; onReceive: () => void; onSwap: () => void;
 }) {
   const [range, setRange] = useState<Range>("1D");
   const [quote, setQuote] = useState<Price | null>(null);
@@ -136,6 +139,27 @@ export function TokenDetail({ holding, all, onBack, onSend, onReceive, onSwap }:
           <div className="end"><b className="num">{h.priced === false ? "—" : usd(h.usd)}</b></div>
         </div>;
       })}</div>
+      {pnl && <PnlFacts position={pnl} />}
     </div>
   </div>;
+}
+
+/** The position on this network: what it cost, what it made (sold and still held), since when. Unknown figures are left out. */
+function PnlFacts({ position: p }: { position: PnlPosition }) {
+  const total = pnlNumber(p.totalPnlUsd);
+  const signed = (value: string | null) => { const n = pnlNumber(value); return n === null ? null : <b className={`num ${n >= 0 ? "up-text" : "down-text"}`}>{signedUsd(n)}</b>; };
+  const avg = pnlNumber(p.avgCostUsd), cost = pnlNumber(p.costBasisUsd);
+  const facts: [string, ReactNode][] = [
+    ["Average cost", avg === null ? null : <b className="num">{money(avg)}</b>],
+    ["Cost basis", cost === null ? null : <b className="num">{usd(cost)}</b>],
+    ["Realized PnL", signed(p.realizedPnlUsd)],
+    ["Unrealized PnL", signed(p.unrealizedPnlUsd)],
+    ["First buy", p.firstBuyAt ? <b>{new Date(p.firstBuyAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</b> : null],
+    ["Held for", p.avgHoldSeconds !== null ? <b className="num">{heldFor(p.avgHoldSeconds)}</b> : null],
+  ];
+  return <>
+    <div className="section-head"><h2>Your PnL</h2>{total !== null && <b className={`num ${total >= 0 ? "up-text" : "down-text"}`} style={{ fontSize: 13, fontWeight: 600 }} data-testid="token-pnl">{signedUsd(total)}{p.pnlPct !== null ? ` · ${signedPct(p.pnlPct)}` : ""}</b>}</div>
+    <div className="card facts" data-testid="token-pnl-facts">{facts.filter(([, value]) => value !== null).map(([label, value]) => <div key={label} className="fact"><span>{label}</span>{value}</div>)}</div>
+    {p.costedShare < 1 && <p style={{ fontSize: 11.5, color: "var(--dim)", margin: "8px 4px 0" }}>Part of this balance arrived before MAXXING's trade history: it counts in the value, not in the PnL.</p>}
+  </>;
 }

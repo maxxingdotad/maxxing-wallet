@@ -281,4 +281,29 @@ export async function sendSol(draft: SolDraft, from: string): Promise<Sent> {
   return { id: signature, certain };
 }
 
+/**
+ * A legacy transaction with one token-program Revoke (instruction 5): `account`'s delegate loses its right to spend, signed and paid
+ * for by `owner`. Keys: the owner (signer, fee payer), the token account (writable), the token program.
+ */
+export function solRevokeTransaction(owner: string, account: string, programId: string, blockhash: string): Uint8Array {
+  const message = new Uint8Array([1, 0, 1, 3, ...bs58.decode(owner), ...bs58.decode(account), ...bs58.decode(programId), ...bs58.decode(blockhash), 1, 2, 2, 1, 0, 1, 5]);
+  return new Uint8Array([1, ...new Uint8Array(64), ...message]);
+}
+
+/** A Solana transaction the wallet itself makes (a revoke): the bytes to sign, what it does in words, and its fee. */
+export type SolCallDraft = { network: Network; tx: Uint8Array; text: string; fee: bigint };
+export async function draftSolRevoke(input: { network: Network; owner: string; account: string; programId: string; text: string }): Promise<SolCallDraft> {
+  const { value } = await rpc<{ value: { blockhash: string } }>(input.network.rpc, "getLatestBlockhash", [{ commitment: "confirmed" }]);
+  return { network: input.network, tx: solRevokeTransaction(input.owner, input.account, input.programId, value.blockhash), text: input.text, fee: SOL_FEE };
+}
+export async function sendSolCall(draft: SolCallDraft, from: string): Promise<Sent> {
+  const signed = await signSolanaTransaction(draft.tx, from, bytes => signing.solanaSignBytes({ bytes }));
+  let b64 = ""; for (const b of signed) b64 += String.fromCharCode(b);
+  const { id: signature, certain } = await sendSigned(draft.network.rpc, "sendTransaction", [btoa(b64), { encoding: "base64", preflightCommitment: "confirmed" }], bs58.encode(signed.subarray(1, 65)));
+  await activity.add({ kind: "send", text: `${certain ? "Sent" : "Not confirmed yet (check the explorer before sending again)"} on ${draft.network.name}: ${draft.text} · ${signature}`,
+    account: from, networkId: draft.network.networkId, hash: signature, status: "pending" });
+  forgetFreshness();
+  return { id: signature, certain };
+}
+
 export const rpcFor = (networkId: string) => networkById(networkId)?.rpc ?? [];

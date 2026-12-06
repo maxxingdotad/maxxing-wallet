@@ -20,6 +20,7 @@ import { followWallet } from "./live";
 import { checkedPermissionRequest, checkTransaction, grantPermission, listPermissions, permissionFor, recordSpend, revokePermission, type AppPermission, type PermissionRequest } from "@maxxing/wallet-core/permissions";
 import { ALWAYS_ASKS, durationText, permissionLines, permissionShowable } from "./permissions-view";
 import { batchMatches, prepareSponsored, reviveTypedData, sponsorableCall, submitSponsored } from "./sponsored";
+import { presign, warningTone } from "./safety";
 
 /** A network id's name for the wallet screen ("Base", "Solana"), or the id itself when the wallet doesn't know it. */
 const networkLabel = (networkId: string) => getChain(networkId)?.name ?? networkId;
@@ -123,21 +124,53 @@ const ARM_DELAY_MS = 700;
  * cover the window), so every approval is a deliberate click on what is shown.
  */
 function armSlowly(...buttons: HTMLButtonElement[]) {
+  return armSlowlyWhile(() => false, buttons).stop;
+}
+/**
+ * armSlowly, and the buttons also stay off while `held()` (a danger from MAXXING's check not yet acknowledged). `hold` turns them off
+ * now and back on after the same pause, if nothing holds them: a screen calls it when what holds them changes.
+ */
+function armSlowlyWhile(held: () => boolean, buttons: HTMLButtonElement[]) {
   let timer = 0;
   const hold = () => {
     for (const button of buttons) button.disabled = true;
     window.clearTimeout(timer);
-    timer = window.setTimeout(() => { for (const button of buttons) if (button.isConnected) button.disabled = false; }, ARM_DELAY_MS);
+    timer = window.setTimeout(() => { if (!held()) for (const button of buttons) if (button.isConnected) button.disabled = false; }, ARM_DELAY_MS);
   };
   hold();
   const onVisible = () => { if (document.visibilityState === "visible") hold(); };
   window.addEventListener("focus", hold);
   document.addEventListener("visibilitychange", onVisible);
-  return () => {
+  const stop = () => {
     window.clearTimeout(timer);
     window.removeEventListener("focus", hold);
     document.removeEventListener("visibilitychange", onVisible);
   };
+  return { stop, hold };
+}
+
+/** A confirm screen's hold on its button while a danger from MAXXING's check hasn't been acknowledged. */
+type Gate = { held: boolean; changed: () => void };
+const newGate = (): Gate => ({ held: false, changed: () => {} });
+/**
+ * MAXXING's before-sign check of an EVM transaction, filled in when it answers (within a few seconds, or never): warnings above the
+ * button, and for a danger an "I understand" tick that holds `gate` until it is ticked. Signing never waits for it; a network MAXXING
+ * doesn't list isn't asked about.
+ */
+function safetyBox(tx: { chainId: number; to?: string | null; data?: string | null }, gate: Gate): HTMLElement {
+  const box = h("div", { className: "safety", "aria-live": "polite" });
+  if (!networkKnown(tx.chainId) || !tx.to) return box;
+  void presign({ chainId: tx.chainId, to: tx.to, data: tx.data ?? null }).then(view => {
+    if (!view || !box.isConnected) return;
+    const ack = h("input", { type: "checkbox" });
+    box.replaceChildren(
+      ...view.warnings.map(w => h("p", { className: `risk ${warningTone(w.severity)}`, role: w.severity === "DANGER" ? "alert" : null, "data-code": w.code }, w.message)),
+      ...(view.needsAck ? [h("label", { className: "check safety-ack" }, ack, h("span", {}, "I understand the risk and still want to continue"))] : []));
+    if (!view.needsAck) return;
+    gate.held = true; gate.changed();
+    ack.addEventListener("change", () => { gate.held = !ack.checked; gate.changed(); });
+  });
+  return box;
 }
 
 function finish() {
@@ -529,7 +562,8 @@ function actionLines(actions: { text: string; warning: string | null }[]): Child
   return actions.flatMap(action => [h("p", { className: "action" }, action.text), action.warning ? h("p", { className: "warn" }, action.warning) : null]);
 }
 
-type Prepared = { title: string; body: Child[]; sign: () => Promise<unknown>; confirm: string };
+/** `gate`: held while a danger from MAXXING's before-sign check isn't acknowledged (transactions only). */
+type Prepared = { title: string; body: Child[]; sign: () => Promise<unknown>; confirm: string; gate?: Gate };
 const UNKNOWN_NETWORK = "MAXXING doesn't list this network, so it can't check this request. Only continue if you trust this website.";
 
 /** A Sign-In with Ethereum (or Solana) message, shown as a sign-in to the site it names. */
@@ -624,10 +658,13 @@ async function sendSponsored(request: WalletRequest, app: PartnerApp, origin: st
   const status = h("p", { className: "error", role: "alert" });
   const cancel = h("button", { type: "button", className: "secondary" }, "Cancel") as HTMLButtonElement;
   const confirm = h("button", { type: "button" }, "Confirm") as HTMLButtonElement;
-  const stopArming = armSlowly(confirm);
+  const gate = newGate();
+  const arming = armSlowlyWhile(() => gate.held, [confirm]);
+  const stopArming = arming.stop;
+  gate.changed = arming.hold;
   cancel.addEventListener("click", () => { stopArming(); reject(request, WALLET_ERROR_CODES.userRejected, "User rejected the request."); finish(); });
   confirm.addEventListener("click", async () => {
-    if (confirm.disabled) return;
+    if (confirm.disabled || gate.held) return;
     stopArming();
     confirm.disabled = cancel.disabled = true;
     status.textContent = "";
@@ -641,6 +678,7 @@ async function sendSponsored(request: WalletRequest, app: PartnerApp, origin: st
     ...actionLines(summary.tokenCall ? [summary.tokenCall] : []),
     summary.callsContract && !summary.tokenCall ? message("This runs app code on the network.") : null,
     prepared.authorization ? message(`First gas-free transaction on ${summary.network}: this also lets your wallet run gas-free transactions there (EIP-7702, with Relay's Calibur contract). Your keys stay yours.`) : null,
+    safetyBox({ chainId: call.chainId, to: call.to, data: call.data }, gate),
     status, h("div", { className: "actions" }, cancel, confirm)));
 }
 
@@ -739,9 +777,11 @@ function prepare(method: SignMethod, params: Record<string, unknown>, app: Partn
       const summary = transactionSummary(transaction);
       const insight = h("div", { className: "insight", "aria-live": "polite" }, h("p", { className: "note" }, "Checking what this transaction does…"));
       void loadInsight(insight, transaction as never, connection.evm).catch(() => insight.replaceChildren());
+      const gate = newGate();
       return {
-        title: `${app.name} wants to send a transaction`, confirm: "Confirm",
+        title: `${app.name} wants to send a transaction`, confirm: "Confirm", gate,
         body: [
+          safetyBox({ chainId: transaction.chainId, to: transaction.to ?? null, data: (transaction as { data?: string | null }).data ?? null }, gate),
           networkKnown(transaction.chainId) ? null : h("p", { className: "warn" }, UNKNOWN_NETWORK),
           insight,
           rowsTable([["Network", summary.network], ["To", summary.to ?? "New contract"], ["Amount", summary.amount], ...(summary.maxFee ? [["Network fee, at most", summary.maxFee] as Row] : [])]),
@@ -789,8 +829,11 @@ async function confirmAndSign(method: SignMethod, request: WalletRequest, app: P
   const status = h("p", { className: "error", role: "alert" });
   const cancel = h("button", { type: "button", className: "secondary" }, "Cancel");
   const submit = h("button", { type: "submit" }, prepared.confirm) as HTMLButtonElement;
-  // Not focused and briefly off: the click or Enter that answered the last request can't land on this one.
-  const stopArming = armSlowly(submit);
+  // Not focused and briefly off: the click or Enter that answered the last request can't land on this one. Also off while a danger
+  // from MAXXING's check isn't acknowledged; ticking it arms the button again after the same pause.
+  const arming = armSlowlyWhile(() => prepared.gate?.held ?? false, [submit]);
+  const stopArming = arming.stop;
+  if (prepared.gate) prepared.gate.changed = arming.hold;
   cancel.addEventListener("click", () => { stopArming(); reject(request, WALLET_ERROR_CODES.userRejected, "User rejected the request."); finish(); });
   const form = h("form", { className: "confirm" },
     vault.platformWalletUnlocked() ? null : message("You'll open your wallet (passkey or password) to sign."),
@@ -798,7 +841,7 @@ async function confirmAndSign(method: SignMethod, request: WalletRequest, app: P
     h("div", { className: "actions" }, cancel, submit));
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    if (submit.disabled) return;
+    if (submit.disabled || prepared.gate?.held) return;
     stopArming();
     submit.disabled = cancel.disabled = true;
     status.textContent = "";

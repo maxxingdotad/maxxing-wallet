@@ -16,6 +16,8 @@ import { sites } from "./lib/store";
 import { ChainLogo } from "./ui/logos";
 import { decode } from "./lib/codec";
 import { evmNetwork, networkLabel } from "./lib/chains";
+import { safetyAllows } from "./lib/safety";
+import { SafetyWarnings, usePresign } from "./ui/safety";
 
 /**
  * The approval window: one site request, shown in full before anything happens. It unlocks the wallet with the PIN if needed,
@@ -68,6 +70,18 @@ function Ask({ site, mark, title, sub, children, rows, actions, testId }: { site
 }
 /** A whole address (EVM or Solana): shown in full, in small fixed-width type, so it can be compared character by character. */
 const isAddress = (value: string) => /^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$/.test(value);
+/**
+ * What MAXXING's before-sign check is asked about a request: an EVM transaction on a registry network (its contract and calldata).
+ * Nothing for other requests, or for a network the user added (MAXXING doesn't check those).
+ */
+function presignChecks(pending: Pending | null | undefined) {
+  if (pending?.kind !== "sign" || pending.method !== "evm.signTransaction") return null;
+  const tx = (decode(pending.params) as { transaction?: { chainId?: unknown; to?: unknown; data?: unknown } } | null)?.transaction;
+  const chainId = Number(tx?.chainId);
+  const network = Number.isSafeInteger(chainId) ? evmNetwork(chainId) : null;
+  if (!network || network.custom || typeof tx?.to !== "string") return null;
+  return [{ chainId: network.networkId, to: tx.to, data: typeof tx.data === "string" ? tx.data : null }];
+}
 const Warn = ({ children, danger, testId }: { children: ReactNode; danger?: boolean; testId?: string }) =>
   <div className={`confirm-warn${danger ? " danger" : ""}`} role={danger ? "alert" : undefined} data-testid={testId}><AlertTriangle size={15} /><span>{children}</span></div>;
 
@@ -80,8 +94,11 @@ function Approve() {
   const [signReview, setSignReview] = useState<Awaited<ReturnType<typeof approval.reviewSign>> | null>(null);
   const [rules, setRules] = useState<SuffixRules | null>(null);
   const unlocked = !!snap?.unlocked && !!snap.public;
-  // The buttons re-arm whenever what they act on changes: the screen, the unlock, and the review once it has loaded.
-  const armed = useArmed(`${pending?.kind}:${unlocked}:${signReview ? "reviewed" : "reading"}`);
+  // MAXXING's before-sign check of an EVM transaction (what it grants, the token it trades): warnings only, never a way past a check.
+  const safety = usePresign(presignChecks(pending), `${pending?.id}:${pending?.kind}`);
+  const [acknowledged, setAcknowledged] = useState(false);
+  // The buttons re-arm whenever what they act on changes: the screen, the unlock, the review once it has loaded, and new warnings.
+  const armed = useArmed(`${pending?.kind}:${unlocked}:${signReview ? "reviewed" : "reading"}:${safety?.level ?? "none"}`);
   useEffect(() => {
     void (async () => {
       setRules(await suffixRules());
@@ -261,7 +278,7 @@ function Approve() {
     rows={!refused && view ? <>{from}{onPanel && facts.map(([label, value], i) => <div key={i}><span>{label}</span><b className={isAddress(value) ? "addr" : undefined}>{value}</b></div>)}</> : undefined}
     actions={<>
       <button type="button" className="btn secondary" onClick={refused === ERRORS.otherAccount.message ? () => close(() => approval.answer(pending, { ok: false, error: ERRORS.otherAccount })) : decline}>{refused ? "Close" : "Decline"}</button>
-      <HoldButton label="Approve" busyLabel="Signing…" disabled={!reviewed || busy || !armed} onConfirm={async () => {
+      <HoldButton label="Approve" busyLabel="Signing…" disabled={!reviewed || busy || !armed || !safetyAllows(safety, acknowledged)} onConfirm={async () => {
         setBusy(true); setError("");
         try { await approval.approveSign(pending, reviewed!); window.close(); } catch (e) { setError(message(e)); setBusy(false); }
       }} />
@@ -269,6 +286,7 @@ function Approve() {
     {refused ? <Warn danger>{message(new Error(refused))}</Warn> : view && <>
       {signNetwork?.custom && <Warn testId="custom-network-sign"><b>On {networkLabel(signNetwork)}.</b> MAXXING doesn't list or check this network: its endpoint decides what this does. Only sign if you trust it.</Warn>}
       {view.warnings.map((w, i) => <Warn key={i} danger>{/no limit|unlimited/i.test(w) ? <><span className="unlimited">UNLIMITED</span> {w}</> : w}</Warn>)}
+      <SafetyWarnings view={safety} acknowledged={acknowledged} onAcknowledge={setAcknowledged} />
       {!onPanel && <div className="card facts">{facts.map(([label, value], i) => <div key={i} className="fact"><span>{label}</span><b className={isAddress(value) ? "addr" : undefined} style={{ overflowWrap: "anywhere" }}>{value}</b></div>)}</div>}
       {view.text && <pre className="message-box">{view.text.text}</pre>}
     </>}

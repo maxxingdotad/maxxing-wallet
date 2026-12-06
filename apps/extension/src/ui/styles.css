@@ -418,6 +418,16 @@ select { appearance: none; -webkit-appearance: none; padding-right: 30px !import
 .confirm-warn b { color: #fff; font-weight: 600; }
 .confirm-warn.danger { background: rgb(225 93 85 / .09); border-color: rgb(225 93 85 / .3); }
 .confirm-warn.danger svg { color: var(--negative); }
+/* MAXXING's before-sign check (ui/safety.tsx): danger red, warning amber (the default above), information muted. */
+.confirm-warn.info { background: rgb(244 244 245 / .04); border-color: var(--line); color: var(--muted); }
+.confirm-warn.info svg { color: var(--muted); }
+.safety { display: flex; flex-direction: column; gap: 6px; }
+.safety-ack { display: flex; align-items: flex-start; gap: 9px; padding: 4px 4px 0; font-size: 12.5px; line-height: 1.4; color: var(--text-2); cursor: pointer; }
+.safety-ack input { width: 16px; height: 16px; margin: 1px 0 0; accent-color: var(--negative); flex-shrink: 0; }
+.risk-group { margin-top: 12px; }
+.risk-group .day-head.high { color: var(--negative); }
+.risk-group .day-head.medium { color: var(--warning); }
+.approval-reasons { display: block; margin-top: 3px; font-size: 11.5px; line-height: 1.35; color: var(--muted); }
 /* The panel and its glow: blurred colour under a dark panel, so only the edges light up. The same panel holds the buttons of
    every decision screen (site approvals: .footer.glow-panel), so "this is where you decide" always looks the same. */
 .confirm-panel { position: relative; flex-shrink: 0; margin: 0 10px 10px; padding: 6px 14px 14px; border-radius: 24px; background: #0b0b0d; isolation: isolate; }
