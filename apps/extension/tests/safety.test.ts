@@ -51,7 +51,9 @@ test("the before-sign check gives up quickly and never throws; it asks as the wa
       return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
     }) as typeof fetch;
     const started = Date.now();
-    assert.equal(await presign([{ chainId: "eip155:8453", to: TOKEN, data: "0x" }], 50), null);
+    // AbortSignal.timeout doesn't keep Node alive (Node 22 ends the run before it fires); a plain timer holds the test open meanwhile.
+    const keepAlive = setTimeout(() => {}, 5000);
+    try { assert.equal(await presign([{ chainId: "eip155:8453", to: TOKEN, data: "0x" }], 50), null); } finally { clearTimeout(keepAlive); }
     assert.ok(Date.now() - started < 2000, "a slow API doesn't hold the screen");
     assert.equal((asked[0]!.init!.headers as Record<string, string>)["x-maxxing-surface"], "wallet");
     assert.deepEqual(JSON.parse(String(asked[0]!.init!.body)), { chainId: "eip155:8453", to: TOKEN, data: "0x" });

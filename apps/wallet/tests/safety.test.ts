@@ -30,7 +30,9 @@ test("the check asks as the wallet with no credentials, gives up quickly, and ne
     return new Promise<Response>((_, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
   }) as typeof fetch;
   const started = Date.now();
-  assert.equal(await presign({ chainId: 8453, to: TOKEN, data: "0x095ea7b3" }, hanging, 50), null);
+  // AbortSignal.timeout doesn't keep Node alive (Node 22 ends the run before it fires); a plain timer holds the test open meanwhile.
+  const keepAlive = setTimeout(() => {}, 5000);
+  try { assert.equal(await presign({ chainId: 8453, to: TOKEN, data: "0x095ea7b3" }, hanging, 50), null); } finally { clearTimeout(keepAlive); }
   assert.ok(Date.now() - started < 2000);
   assert.match(asked!.url, /\/v1\/risk\/presign$/);
   assert.equal(asked!.init.credentials, "omit");
