@@ -142,7 +142,7 @@ export function ApprovalsView({ account, onBack, toast }: { account: { evm: stri
       <p className="receive-note" style={{ margin: "0 4px 10px" }}>Who may spend your tokens, still open on chain. Take back any you don't use.</p>
       {loading ? <Busy text="Reading approvals from the networks…" /> : <>
         {scannerOn && <section data-testid="approval-scan">
-          {scanned!.items.length === 0 && scanned!.failed.length === 0 && mine.length === 0 && <div className="card empty"><ShieldCheck size={22} style={{ display: "block", margin: "0 auto 8px", color: "var(--muted)" }} />No open approvals found. When you let an app spend a token, it shows here and you can take it back.</div>}
+          {scanned!.items.length === 0 && mine.length === 0 && <div className="card empty"><ShieldCheck size={22} style={{ display: "block", margin: "0 auto 8px", color: "var(--muted)" }} />No open approvals found. When you let an app spend a token, it shows here and you can take it back.</div>}
           {groupByRisk(scanned!.items).map(group => <div key={group.risk} className="risk-group" data-risk={group.risk}>
             <div className={`day-head ${group.risk.toLowerCase()}`}>{riskTitle(group.risk)}</div>
             <div className="card rows">{group.items.map(a => {
@@ -156,7 +156,7 @@ export function ApprovalsView({ account, onBack, toast }: { account: { evm: stri
               </div>;
             })}</div>
           </div>)}
-          {scanned!.failed.length > 0 && <p className="receive-note" style={{ margin: "8px 4px 0" }}>The scanner couldn't read {scanned!.failed.join(", ")} right now. Approvals this wallet gave there are still listed below.</p>}
+          {scanned!.failed.length > 0 && <p className="receive-note" style={{ margin: "8px 4px 0" }}>The scanner couldn't read {scanned!.failed.join(", ")} right now. {mine.length > 0 ? "Approvals this wallet gave there are still listed below." : "This wallet gave none there itself."}</p>}
         </section>}
         {mine.length > 0 && <>
           {scannerOn && <div className="day-head" style={{ marginTop: 16 }}>Given from this wallet</div>}
