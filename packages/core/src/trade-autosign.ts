@@ -4,6 +4,8 @@
  * - a MAXXING Router order (BuyOrder, LaunchOrder, PveLaunchOrder) on that chain's router, signed for this wallet;
  * - a short-lived token permit (EIP-2612) from this wallet to that chain's router, for a set amount: the router pulls only from
  *   its caller, so it serves only this wallet's own buy or sell;
+ * - a transaction straight to that chain's router: a buy or sell paying this wallet with a minimum out, a launch (and first buy)
+ *   for the sender, or a set allowance to the router (see recognizeRouterTransaction);
  * - a gas-free batch (Calibur's SignedBatchedCall, for this account) that pays one dollar coin through Relay, bound call by call
  *   with the same rules every MAXXING wallet uses (relay-batch.ts), see recognizeBatch;
  * - with such a batch, the account's one-time gas-free upgrade to the reviewed contract (EIP-7702, ALLOWED_DELEGATE) on that chain.
@@ -107,6 +109,53 @@ function recognizePermit(typed: Typed, wallet: string, policy: TradePolicy, now:
   let value: bigint, deadline: bigint;
   try { value = BigInt(message.value as string); deadline = BigInt(message.deadline as string); } catch { return false; }
   return value > 0n && value < maxUint160 && deadline > BigInt(now) && deadline <= BigInt(now + PERMIT_MAX_SECONDS);
+}
+
+const LAUNCH_TUPLES = "(string name, string symbol, string metadataURI) tokenConfig, (address quote, uint16 projectFeeBps, bytes32 typeId, bytes32 adapterId, uint256 startingMarketCapUsd, address marketHook, bytes targetPin, bytes moduleConfig, uint32 lockDuration, uint32 vestDuration, bytes quotePrice, bytes32 salt) config";
+const ROUTER_ABI = parseAbi([
+  "function buyExactInput(address token, uint256 amountIn, uint256 minTokensOut, address recipient, uint256 deadline, address referrer)",
+  "function buyExactOutput(address token, uint256 tokensOut, uint256 maxQuoteIn, address recipient, uint256 deadline, address referrer)",
+  "function buyExactInputWithPermit(address token, uint256 amountIn, uint256 minTokensOut, address recipient, uint256 deadline, address referrer, uint256 permitDeadline, uint8 v, bytes32 r, bytes32 s)",
+  "function sellExactInput(address token, uint256 amountIn, uint256 minQuoteOut, address recipient, uint256 deadline)",
+  "function sellExactOutput(address token, uint256 quoteOut, uint256 maxTokensIn, address recipient, uint256 deadline)",
+  "function sellExactInputWithPermit(address token, uint256 amountIn, uint256 minQuoteOut, address recipient, uint256 deadline, uint256 permitDeadline, uint8 v, bytes32 r, bytes32 s)",
+  `function launchAndBuy(${LAUNCH_TUPLES}, uint256 amountIn, uint256 minTokensOut, uint256 deadline, address referrer)`,
+  `function launchPveAndBuy(${LAUNCH_TUPLES}, uint32[] peerEids, bytes32[] peers, uint256 pveDeadline, bytes pveSignature, uint256 amountIn, uint256 minTokensOut, uint256 deadline, address referrer)`,
+]);
+
+/**
+ * A transaction this wallet sends straight to that chain's MAXXING Router, for itself:
+ * - a buy or sell whose output goes to this wallet and that sets a real limit (a minimum out above zero, or an exact amount out);
+ * - a launch (and first buy): the router launches for the sender and pays the bought tokens to the sender, with a minimum out
+ *   whenever it buys;
+ * - an allowance of a set amount to that router (the trade's approval when the token has no permit).
+ * The router pulls only from its caller, so none of these can move this wallet's funds to anyone else.
+ */
+function recognizeRouterTransaction(params: unknown, wallet: string, policy: TradePolicy): boolean {
+  const tx = (params as { transaction?: { chainId?: unknown; to?: unknown; data?: unknown } } | null)?.transaction;
+  const chainId = chainOf(tx);
+  const data = typeof tx?.data === "string" && isHex(tx.data) ? tx.data as Hex : null;
+  if (!chainId || !data || !tx) return false;
+  const me = getAddress(wallet);
+  if (isMaxxingRouter(policy, chainId, tx.to)) {
+    let call: { functionName: string; args: readonly unknown[] };
+    try { call = decodeFunctionData({ abi: ROUTER_ABI, data }) as typeof call; } catch { return false; }
+    const a = call.args;
+    switch (call.functionName) {
+      case "buyExactInput": case "buyExactInputWithPermit": case "sellExactInput": case "sellExactInputWithPermit":
+      case "buyExactOutput": case "sellExactOutput":
+        return address(a[3]) === me && (a[1] as bigint) > 0n && (a[2] as bigint) > 0n;
+      case "launchAndBuy": return (a[2] as bigint) === 0n || (a[3] as bigint) > 0n;
+      case "launchPveAndBuy": return (a[6] as bigint) === 0n || (a[7] as bigint) > 0n;
+      default: return false;
+    }
+  }
+  try {
+    const call = decodeFunctionData({ abi: TOKEN_ABI, data });
+    if (call.functionName !== "approve") return false;
+    const [spender, amount] = call.args;
+    return isMaxxingRouter(policy, chainId, spender) && amount > 0n && amount < maxUint160;
+  } catch { return false; }
 }
 
 /** The token a Relay call pays with: a deposit's token, or the multicall's first. Null when the call isn't one of Relay's. */
@@ -216,6 +265,10 @@ export function recognizeTrade(method: string, params: unknown, wallet: { evm: s
     if (recognizePermit(typed, wallet.evm, policy, Math.floor(Date.now() / 1000))) return { spend: requestDollarSpend("evm.signTypedData", typed, wallet) };
     const spend = recognizeBatch(typed, wallet.evm, policy);
     return spend ? { spend } : null;
+  }
+  // A buy, sell or launch sent straight to MAXXING's router (or its allowance); a dollar-coin allowance counts against the cap.
+  if (method === "evm.signTransaction") {
+    return recognizeRouterTransaction(params, wallet.evm, policy) ? { spend: requestDollarSpend(method, params, wallet) } : null;
   }
   if (method === "evm.signGaslessTrade") {
     const input = params as { batch?: unknown; authorization?: unknown } | null;

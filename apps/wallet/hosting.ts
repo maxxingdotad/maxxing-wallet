@@ -8,7 +8,8 @@ import { BUILT_IN_APPS } from "./src/first-party";
  * `_headers` and `vite preview`). This site holds the keys, so it is locked down hardest:
  * - nothing but its own scripts and styles; no inline code, no eval, no plugins, no `<base>`, no forms;
  * - Trusted Types: no string ever becomes HTML or script (`require-trusted-types-for 'script'`, and no policy may be created);
- * - the hidden frame (index.html) may be embedded only by the first-party apps and talks to nothing;
+ * - the hidden frame (index.html) may be embedded only by the first-party apps and talks only to the API, for MAXXING's trade
+ *   policy (src/trade-policy.ts): without it no trade can sign with no screen;
  * - the wallet window (connect, apps, login) may be embedded by no one and talks only to the API;
  * - the dashboard preview may be embedded only by the developer dashboard.
  * `ROLLOUT`: while "report-only", the policies the site enforced before stay enforced (`BASELINE`) and the browser reports
@@ -44,7 +45,7 @@ const locked = (connect: string[], img: string[], ancestors: string[]): Policy =
 });
 
 export function policy(page: Page, o: Origins): Policy {
-  if (page === "frame") return locked([], [], o.firstParty);
+  if (page === "frame") return locked([o.api], [], o.firstParty);
   if (page === "window") return locked([o.api], [o.api], ["'none'"]);
   return locked([], [o.api], o.dashboards);
 }
@@ -53,7 +54,7 @@ export function policy(page: Page, o: Origins): Policy {
 export function baseline(page: Page, o: Origins): Policy {
   const common = { "default-src": ["'self'"], "script-src": ["'self'"], "style-src": ["'self'"] };
   const tail = { "object-src": ["'none'"], "base-uri": ["'none'"], "form-action": ["'none'"] };
-  if (page === "frame") return { ...common, "connect-src": ["'self'"], "img-src": ["'self'", "data:"], ...tail, "frame-ancestors": o.firstParty };
+  if (page === "frame") return { ...common, "connect-src": ["'self'", o.api], "img-src": ["'self'", "data:"], ...tail, "frame-ancestors": o.firstParty };
   if (page === "window") return { ...common, "connect-src": ["'self'", o.api], "img-src": ["'self'", "data:", o.api], ...tail, "frame-ancestors": ["'none'"] };
   return { ...common, "connect-src": ["'self'"], "img-src": ["'self'", "data:", o.api], ...tail, "frame-ancestors": o.dashboards };
 }

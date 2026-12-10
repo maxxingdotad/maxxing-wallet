@@ -153,3 +153,32 @@ test("a short permit from this wallet to MAXXING's router is a trade; any other 
   assert.equal(sign(permit({ deadline: String(now + 7 * 86400) })), null, "a permit that lasts for days");
   assert.equal(sign(permit({ deadline: String(now - 1) })), null, "an expired permit");
 });
+
+test("a transaction to MAXXING's router for this wallet is a trade; one paying anyone else, with no limit or elsewhere is not", () => {
+  const TOKEN = "0x3333333333333333333333333333333333333333" as const, OTHER = "0x5555555555555555555555555555555555555555" as const;
+  const abi = parseAbi([
+    "function sellExactInput(address token, uint256 amountIn, uint256 minQuoteOut, address recipient, uint256 deadline)",
+    "function buyExactInput(address token, uint256 amountIn, uint256 minTokensOut, address recipient, uint256 deadline, address referrer)",
+    "function launchAndBuy((string name, string symbol, string metadataURI) tokenConfig, (address quote, uint16 projectFeeBps, bytes32 typeId, bytes32 adapterId, uint256 startingMarketCapUsd, address marketHook, bytes targetPin, bytes moduleConfig, uint32 lockDuration, uint32 vestDuration, bytes quotePrice, bytes32 salt) config, uint256 amountIn, uint256 minTokensOut, uint256 deadline, address referrer)",
+    "function approve(address spender, uint256 amount) returns (bool)",
+  ]);
+  const tx = (to: string, data: string, value = "0") => ({ transaction: { chainId: 8453, to, data, value } });
+  const sign = (params: unknown) => recognizeTrade("evm.signTransaction", params, wallet, policy);
+  const sell = (recipient: `0x${string}`, minOut: bigint) => encodeFunctionData({ abi, functionName: "sellExactInput", args: [TOKEN, 10n ** 18n, minOut, recipient, 9_999_999_999n] });
+  const buy = (recipient: `0x${string}`, minOut: bigint) => encodeFunctionData({ abi, functionName: "buyExactInput", args: [TOKEN, 10n ** 15n, minOut, recipient, 9_999_999_999n, "0x0000000000000000000000000000000000000000"] });
+  const zero32 = `0x${"00".repeat(32)}` as const;
+  const launch = (amountIn: bigint, minOut: bigint) => encodeFunctionData({ abi, functionName: "launchAndBuy", args: [{ name: "T", symbol: "T", metadataURI: "" }, { quote: "0x0000000000000000000000000000000000000000", projectFeeBps: 0, typeId: zero32, adapterId: zero32, startingMarketCapUsd: 0n, marketHook: "0x0000000000000000000000000000000000000000", targetPin: "0x", moduleConfig: "0x", lockDuration: 0, vestDuration: 0, quotePrice: "0x", salt: zero32 }, amountIn, minOut, 9_999_999_999n, "0x0000000000000000000000000000000000000000"] });
+  assert.deepEqual(sign(tx(ROUTER, sell(WALLET, 1n)))?.spend, { cents: 0n, unbounded: false }, "a sell to this wallet");
+  assert.ok(sign(tx(ROUTER, buy(WALLET, 5n), "1000000000000000")), "a buy to this wallet");
+  assert.ok(sign(tx(ROUTER, launch(10n ** 15n, 1n), "1000000000000000")), "a launch with a first buy");
+  assert.ok(sign(tx(ROUTER, launch(0n, 0n))), "a launch with no buy");
+  assert.equal(sign(tx(ROUTER, sell(OTHER, 1n))), null, "a sell paying someone else");
+  assert.equal(sign(tx(ROUTER, buy(WALLET, 0n))), null, "a buy with no minimum out");
+  assert.equal(sign(tx(ROUTER, launch(10n ** 15n, 0n))), null, "a launch buy with no minimum out");
+  assert.equal(sign(tx(OTHER, sell(WALLET, 1n))), null, "the same call to another contract");
+  assert.equal(sign({ transaction: { chainId: 1, to: ROUTER, data: sell(WALLET, 1n) } }), null, "a chain whose router the policy doesn't list");
+  assert.ok(sign(tx(TOKEN, encodeFunctionData({ abi, functionName: "approve", args: [ROUTER, 10n ** 18n] }))), "a set allowance to the router");
+  assert.equal(sign(tx(TOKEN, encodeFunctionData({ abi, functionName: "approve", args: [ROUTER, maxUint256] }))), null, "an unlimited allowance");
+  assert.equal(sign(tx(TOKEN, encodeFunctionData({ abi, functionName: "approve", args: [OTHER, 10n ** 18n] }))), null, "an allowance to anyone else");
+  assert.deepEqual(sign(tx(USDC, encodeFunctionData({ abi, functionName: "approve", args: [ROUTER, parseUnits("12.5", 6)] })))?.spend, { cents: 1250n, unbounded: false }, "a dollar-coin allowance counts");
+});

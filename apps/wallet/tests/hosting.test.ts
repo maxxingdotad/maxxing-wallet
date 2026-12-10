@@ -22,8 +22,9 @@ test("the full policies: only own scripts and styles, Trusted Types, nothing inl
     assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval|\*|https:(?!\/\/)/);
   }
   const csp = (page: "frame" | "window" | "preview") => header(pageHeaders(page, PRODUCTION_ORIGINS, "enforce"), "Content-Security-Policy")!;
-  // The key-holding frame: embedded only by maxxing.ad, talks to nothing.
-  assert.match(csp("frame"), /connect-src 'self';/);
+  // The key-holding frame: embedded only by maxxing.ad, talks only to the API (MAXXING's trade policy; without it every trade
+  // shows a screen).
+  assert.match(csp("frame"), /connect-src 'self' https:\/\/api\.maxxing\.ad;/);
   assert.match(csp("frame"), /frame-ancestors https:\/\/maxxing\.ad https:\/\/www\.maxxing\.ad;/);
   // The wallet window: no one embeds it, it reads only the API.
   assert.match(csp("window"), /connect-src 'self' https:\/\/api\.maxxing\.ad;/);
@@ -34,7 +35,7 @@ test("the full policies: only own scripts and styles, Trusted Types, nothing inl
 
 test("while reporting, the policy enforced before stays enforced", () => {
   const headers = pageHeaders("frame", PRODUCTION_ORIGINS, "report-only");
-  assert.equal(header(headers, "Content-Security-Policy"), "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors https://maxxing.ad https://www.maxxing.ad");
+  assert.equal(header(headers, "Content-Security-Policy"), "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' https://api.maxxing.ad; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors https://maxxing.ad https://www.maxxing.ad");
   assert.match(header(headers, "Content-Security-Policy-Report-Only")!, /trusted-types 'none'; report-uri https:\/\/api\.maxxing\.ad\/v1\/csp-report\?site=wallet; report-to csp$/);
   assert.equal(ROLLOUT === "enforce" || ROLLOUT === "report-only", true);
   for (const page of ["frame", "window", "preview"] as const) {
