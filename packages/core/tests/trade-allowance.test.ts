@@ -10,7 +10,7 @@ const localStorage = {
 };
 Object.assign(globalThis, { window: Object.assign(new EventTarget(), { localStorage }), localStorage });
 
-const { requestDollarSpend, evmCallSpend } = await import("../src/one-tap-spend");
+const { requestDollarSpend, evmCallSpend } = await import("../src/trade-spend");
 const approvals = await import("../src/approvals");
 const { KNOWN_EVM_TOKENS } = await import("../src/chain-data.generated");
 const { PERMIT2 } = await import("../src/chains");
@@ -84,109 +84,39 @@ test("requestDollarSpend: messages, other methods and non-transaction Solana byt
 });
 
 // ── approvals one-tap ──
-const KEY = "maxxing.walletOneTap.v2";
+// ── daily cap and "Ask me before every trade" ──
 const NOW = 1_800_000_000_000, H = 3_600_000, DAY = 24 * H;
 const reset = () => data.clear();
 
-test("one-tap: limits constant and default", () => {
-  assert.deepEqual([...approvals.ONE_TAP_LIMITS], [100, 500, 2000, 10000]);
-  assert.equal(approvals.DEFAULT_ONE_TAP_LIMIT, 500);
+test("trades: under the cap counts, over the cap counts nothing and asks", () => {
   reset();
-  approvals.setOneTap("w", true, "day", NOW);
-  assert.equal(approvals.oneTapLimitUsd("w", NOW), 500);
-  approvals.setOneTap("w", true, "day", NOW, 500);
-  assert.equal(approvals.oneTapLimitUsd("w", NOW), 500);
-  approvals.setOneTap("w", true, "week", NOW, 10_000);
-  assert.equal(approvals.oneTapLimitUsd("w", NOW), 10_000);
-  assert.equal(approvals.oneTapLimitUsd("other", NOW), null);
+  assert.equal(approvals.useTradeAllowance("w", 30_000n, 500, NOW), true);
+  assert.equal(approvals.useTradeAllowance("w", 20_000n, 500, NOW + 1), true);
+  assert.equal(approvals.tradeSpentCents("w", NOW + 1), 50_000n);
+  assert.equal(approvals.useTradeAllowance("w", 1n, 500, NOW + 2), false);
+  assert.equal(approvals.tradeSpentCents("w", NOW + 2), 50_000n);
+  assert.equal(approvals.useTradeAllowance("w", -1n, 500, NOW + 2), false);
+  // The cap is MAXXING's: a higher one lets the next trade through.
+  assert.equal(approvals.useTradeAllowance("w", 1n, 501, NOW + 3), true);
 });
-test("one-tap: invalid limit throws and changes nothing", () => {
+test("trades: spend older than 24 hours drops out; zero is free", () => {
   reset();
-  assert.throws(() => approvals.setOneTap("w", true, "day", NOW, 999999 as never), /ONE_TAP_LIMIT_INVALID/);
-  assert.equal(approvals.oneTapUntil("w", NOW), null);
-  assert.equal(data.has(KEY), false);
+  assert.equal(approvals.useTradeAllowance("w", 10_000n, 100, NOW), true);
+  assert.equal(approvals.useTradeAllowance("w", 1n, 100, NOW + DAY - 1), false);
+  assert.equal(approvals.useTradeAllowance("w", 0n, 100, NOW + DAY - 1), true);
+  assert.equal(approvals.tradeSpentCents("w", NOW + DAY), 0n);
+  assert.equal(approvals.useTradeAllowance("w", 10_000n, 100, NOW + DAY), true);
 });
-test("one-tap: allowance within limit records, over limit records nothing", () => {
+test("trades: Ask me before every trade turns every trade into a screen; forgetWallet removes the choice and spend", () => {
   reset();
-  approvals.setOneTap("w", true, "week", NOW, 500);
-  assert.equal(approvals.useOneTapAllowance("w", 30_000n, NOW), true);
-  assert.equal(approvals.oneTapSpentCents("w", NOW), 30_000n);
-  assert.equal(approvals.useOneTapAllowance("w", 20_000n, NOW + 1), true);
-  assert.equal(approvals.oneTapSpentCents("w", NOW + 1), 50_000n);
-  assert.equal(approvals.useOneTapAllowance("w", 1n, NOW + 2), false);
-  assert.equal(approvals.oneTapSpentCents("w", NOW + 2), 50_000n);
-  assert.equal(approvals.useOneTapAllowance("w", -1n, NOW + 2), false);
-});
-test("one-tap: single request over the limit is refused and nothing recorded", () => {
-  reset();
-  approvals.setOneTap("w", true, "day", NOW, 100);
-  assert.equal(approvals.useOneTapAllowance("w", 10_001n, NOW), false);
-  assert.equal(approvals.oneTapSpentCents("w", NOW), 0n);
-});
-test("one-tap: spend older than 24h drops out", () => {
-  reset();
-  approvals.setOneTap("w", true, "week", NOW, 100);
-  assert.equal(approvals.useOneTapAllowance("w", 10_000n, NOW), true);
-  assert.equal(approvals.useOneTapAllowance("w", 1n, NOW + DAY - 1), false);
-  assert.equal(approvals.oneTapSpentCents("w", NOW + DAY - 1), 10_000n);
-  assert.equal(approvals.oneTapSpentCents("w", NOW + DAY), 0n);
-  assert.equal(approvals.useOneTapAllowance("w", 10_000n, NOW + DAY), true);
-});
-test("one-tap: zero cents allowed without recording", () => {
-  reset();
-  approvals.setOneTap("w", true, "day", NOW);
-  assert.equal(approvals.useOneTapAllowance("w", 0n, NOW), true);
-  assert.equal(approvals.oneTapSpentCents("w", NOW), 0n);
-  const entry = JSON.parse(data.get(KEY)!).wallets.w;
-  assert.deepEqual(entry.spent, []);
-  // Off wallet: even zero is refused.
-  assert.equal(approvals.useOneTapAllowance("nobody", 0n, NOW), false);
-});
-test("one-tap: off then on keeps the spend; forgetWallet removes it", () => {
-  reset();
-  approvals.setOneTap("w", true, "week", NOW, 500);
-  approvals.useOneTapAllowance("w", 40_000n, NOW);
-  approvals.setOneTap("w", false, "day", NOW + H);
-  assert.equal(approvals.oneTapUntil("w", NOW + H), null);
-  assert.equal(approvals.oneTapSpentCents("w", NOW + H), 0n);
-  assert.deepEqual(JSON.parse(data.get(KEY)!).wallets.w.spent, [{ at: NOW, cents: "40000" }]);
-  approvals.setOneTap("w", true, "day", NOW + 2 * H, 500);
-  assert.equal(approvals.oneTapSpentCents("w", NOW + 2 * H), 40_000n);
-  assert.equal(approvals.useOneTapAllowance("w", 10_001n, NOW + 2 * H), false);
-  assert.equal(approvals.useOneTapAllowance("w", 10_000n, NOW + 2 * H), true);
-  // Turned off, then on after 24h: spend is gone.
-  approvals.setOneTap("w", false, "day", NOW + 3 * H);
-  approvals.setOneTap("w", true, "day", NOW + 2 * DAY, 500);
-  assert.equal(approvals.oneTapSpentCents("w", NOW + 2 * DAY), 0n);
-  // forgetWallet drops it.
-  approvals.useOneTapAllowance("w", 100n, NOW + 2 * DAY);
-  approvals.setOneTap("w", false, "day", NOW + 2 * DAY + 1);
-  assert.ok(JSON.parse(data.get(KEY)!).wallets.w);
+  assert.equal(approvals.askBeforeTrades("w"), false);
+  approvals.setAskBeforeTrades("w", true);
+  assert.equal(approvals.askBeforeTrades("w"), true);
+  assert.equal(approvals.useTradeAllowance("w", 0n, 500, NOW), false);
+  assert.equal(approvals.askBeforeTrades("other"), false);
+  approvals.setAskBeforeTrades("w", false);
+  assert.equal(approvals.useTradeAllowance("w", 100n, 500, NOW), true);
   approvals.forgetWallet("w");
-  assert.equal(JSON.parse(data.get(KEY)!).wallets.w, undefined);
-  approvals.setOneTap("w", true, "day", NOW + 2 * DAY + 2, 500);
-  assert.equal(approvals.oneTapSpentCents("w", NOW + 2 * DAY + 2), 0n);
-});
-test("one-tap: tampered record with an unlisted limit counts as off", () => {
-  reset();
-  approvals.setOneTap("w", true, "day", NOW);
-  const saved = JSON.parse(data.get(KEY)!);
-  saved.wallets.w.limitUsd = 999999;
-  data.set(KEY, JSON.stringify(saved));
-  assert.equal(approvals.oneTapUntil("w", NOW), null);
-  assert.equal(approvals.oneTapLimitUsd("w", NOW), null);
-  assert.equal(approvals.useOneTapAllowance("w", 1n, NOW), false);
-  // Garbage storage is off too.
-  data.set(KEY, "{not json");
-  assert.equal(approvals.oneTapUntil("w", NOW), null);
-});
-test("one-tap: ends after until", () => {
-  reset();
-  approvals.setOneTap("w", true, "hour", NOW, 100);
-  assert.equal(approvals.oneTapUntil("w", NOW), NOW + H);
-  assert.equal(approvals.oneTapUntil("w", NOW + H - 1), NOW + H);
-  assert.equal(approvals.oneTapUntil("w", NOW + H), null);
-  assert.equal(approvals.oneTapEnabled("w", NOW + H), false);
-  assert.equal(approvals.useOneTapAllowance("w", 1n, NOW + H), false);
-  assert.equal(approvals.oneTapLimitUsd("w", NOW + H), null);
+  assert.equal(approvals.tradeSpentCents("w", NOW), 0n);
+  assert.equal(approvals.askBeforeTrades(null), false);
 });

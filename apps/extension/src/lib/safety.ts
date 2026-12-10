@@ -92,7 +92,11 @@ export type ScannedApproval = {
   spenderIsContract: boolean | null; allowanceRaw: string | null; unlimited: boolean; lastApprovedAt: string | null;
   risk: ScanRisk; reasons: ScanReason[]; revoke: ScanRevoke | null;
 };
-export type Scan = { chainId: string; complete: boolean; items: ScannedApproval[] };
+/**
+ * One network's scan. `source` is where the approvals were read ("NONE": nothing could be read), `complete` whether the whole history
+ * was, and `pending` that the scan was still running when the API answered (the items are then the last known ones, if any).
+ */
+export type Scan = { chainId: string; complete: boolean; source: string; pending: boolean; retryAfterMs: number | null; items: ScannedApproval[] };
 
 /** Open approvals of `wallet` on one network: the scan, "off" (the scanner is off or not offered there), or null (it couldn't be read). */
 export async function scanApprovals(chainId: string, wallet: string, fresh = false): Promise<Scan | "off" | null> {
@@ -103,9 +107,39 @@ export async function scanApprovals(chainId: string, wallet: string, fresh = fal
     // 404: the scanner is off there; 400: a network the API doesn't serve (a test network). Neither is shown as a failure.
     if (response.status === 404 || response.status === 400) return "off";
     if (!response.ok) return null;
-    const body = await response.json() as { complete?: unknown; items?: unknown };
-    return { chainId, complete: body.complete !== false, items: Array.isArray(body.items) ? (body.items as ScannedApproval[]).filter(i => i && typeof i.token === "string" && typeof i.spender === "string") : [] };
+    const body = await response.json() as { complete?: unknown; items?: unknown; source?: unknown; pending?: unknown; retryAfterMs?: unknown };
+    return {
+      chainId, complete: body.complete !== false, source: typeof body.source === "string" ? body.source : "UNKNOWN", pending: body.pending === true,
+      retryAfterMs: typeof body.retryAfterMs === "number" && Number.isFinite(body.retryAfterMs) ? body.retryAfterMs : null,
+      items: Array.isArray(body.items) ? (body.items as ScannedApproval[]).filter(i => i && typeof i.token === "string" && typeof i.spender === "string") : [],
+    };
   } catch { return null; }
+}
+
+/** The wait before asking again after a pending answer: the API's `retryAfterMs`, kept between 1 and 6 seconds (3 when not given). */
+export const retryWait = (scan: Pick<Scan, "retryAfterMs">) => Math.min(6_000, Math.max(1_000, scan.retryAfterMs ?? 3_000));
+
+/**
+ * A network's scan, asked once more when the first answer was `pending` (the scan keeps running on the API and fills its cache, so
+ * the second answer is usually the finished one). Never asks a third time: whatever the second answer says is what is shown.
+ */
+export async function settledScan(chainId: string, wallet: string, fresh = false, ask: typeof scanApprovals = scanApprovals, wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms))): Promise<Scan | "off" | null> {
+  const first = await ask(chainId, wallet, fresh);
+  if (!first || first === "off" || !first.pending) return first;
+  await wait(retryWait(first));
+  const second = await ask(chainId, wallet, false);
+  // A failed second ask keeps what the first one gave (the last known list, still pending).
+  return second ?? first;
+}
+
+/**
+ * Pure: what a network's scan tells the user. "checked": its whole history was read; "recent": only recent activity (or the last known
+ * list while a scan still runs), so older approvals may be missing; "unchecked": nothing could be read, so no approvals can be listed.
+ */
+export type Coverage = "checked" | "recent" | "unchecked";
+export function coverageOf(scan: Scan | null): Coverage {
+  if (!scan || scan.source === "NONE") return "unchecked";
+  return scan.complete && !scan.pending ? "checked" : "recent";
 }
 
 const RISKS: readonly ScanRisk[] = ["HIGH", "MEDIUM", "LOW"];

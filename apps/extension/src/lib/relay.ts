@@ -1,8 +1,12 @@
 /**
- * Swaps and bridges through Relay's public API: any asset to any asset, across EVM chains and to Solana. Relay answers a quote
- * with what to sign: transactions (an approval when needed, then the deposit), each filled here, shown through the wallet core's
- * review, signed by the core and sent through the chain's public RPC; or, gasless, one authorization for exactly the amount,
- * after which Relay sends the transaction and takes the network fee out of the swap.
+ * Swaps and bridges through Relay: any asset to any asset, across EVM chains and to Solana. Relay answers a quote with what to
+ * sign: transactions (an approval when needed, then the deposit), each filled here, shown through the wallet core's review, signed
+ * by the core and sent through the chain's public RPC; or, gasless, one authorization for exactly the amount, after which Relay
+ * sends the transaction and takes the network fee out of the swap.
+ *
+ * Quotes, a request's status and gasless authorizations go through MAXXING's API (RELAY_PROXY), which asks Relay with its own API
+ * key: Relay's quote v3 needs one, and a key inside the extension would be anyone's. The API passes Relay's answer through as it
+ * is, and every check below still runs on it here before anything is signed. Relay's public chain list is still read directly.
  */
 import * as signing from "@maxxing/wallet-core/signing";
 import { checkedTransaction, transactionSummary, typedDataSummary, type TransactionSummary, type TypedDataSummary } from "@maxxing/wallet-core/review";
@@ -10,12 +14,15 @@ import { keccak256, type TypedDataDefinition } from "viem";
 import { evmNetwork, type Network } from "./chains";
 import { rpc, RpcError, sendSigned } from "./rpc";
 import { activity } from "./store";
-import { forgetFreshness } from "./balances";
+import { API_URL, forgetFreshness } from "./balances";
 import { approvalInTransaction, approvals } from "./approvals";
 import { MAX_FEE_BPS, checkAppFee, swapFee, type SwapFee } from "./swap-fee";
 import PINNED from "./relay-pinned.json";
 
 export const RELAY_API = "https://api.relay.link";
+/** MAXXING's API routes that ask Relay for the extension. */
+export const RELAY_PROXY = `${API_URL}/v1/wallet-apps/relay`;
+const APP_HEADERS = { "content-type": "application/json", "x-maxxing-app": "maxxing-extension" };
 export const RELAY_SOLANA_CHAIN_ID = 792703809;
 const EVM_NATIVE = "0x0000000000000000000000000000000000000000";
 const SOLANA_NATIVE = "11111111111111111111111111111111";
@@ -25,7 +32,8 @@ const relayChainId = (network: Network) => network.family === "SOLANA" ? RELAY_S
 const relayCurrency = (asset: Asset) => asset.address ?? (asset.network.family === "SOLANA" ? SOLANA_NATIVE : EVM_NATIVE);
 
 type RelayTxData = { from: string; to: string; data: string; value: string; chainId: number; gas?: string; maxFeePerGas?: string; maxPriorityFeePerGas?: string };
-type RelayStep = { id: string; action?: string; description?: string; kind: "transaction" | "signature"; requestId?: string; items: { status: string; data: RelayTxData }[] };
+/** Relay quote v3 steps are flat: each is one transaction or one signature, with its own `data` (ids may repeat). */
+type RelayStep = { id: string; action?: string; description?: string; kind: "transaction" | "signature"; status?: string; data: RelayTxData };
 export type Quote = {
   requestId: string | null; steps: RelayStep[]; amountRaw: bigint; gasless: boolean; fromChainId: number; toChainId: number;
   amountIn: string; amountOut: string; minimumOut: string | null; amountOutUsd: number | null; amountInUsd: number | null;
@@ -55,7 +63,8 @@ export async function quote(input: { from: Asset; to: Asset; amountRaw: bigint; 
     ...(input.slippageBps ? { slippageTolerance: String(input.slippageBps) } : {}),
     ...(gasless ? { usePermit: true } : {}),
   };
-  const response = await fetch(`${RELAY_API}/quote/v2`, { method: "POST", headers: { "content-type": "application/json" }, credentials: "omit", referrerPolicy: "no-referrer", body: JSON.stringify(body) });
+  // Through MAXXING's API, which adds its Relay key and passes Relay's v3 answer back unchanged; it is checked here all the same.
+  const response = await fetch(`${RELAY_PROXY}/quote`, { method: "POST", headers: APP_HEADERS, credentials: "omit", referrerPolicy: "no-referrer", body: JSON.stringify(body) });
   const raw: any = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(raw?.message ?? `No route right now (${response.status}).`);
   const out = raw?.details?.currencyOut, inn = raw?.details?.currencyIn;
@@ -66,9 +75,15 @@ export async function quote(input: { from: Asset; to: Asset; amountRaw: bigint; 
     throw new Error("Relay's quote delivers a different token or network than you chose. Nothing was signed.");
   // The fee it charges must be the one shown (or none when none is shown): checked here, before anything is prepared or signed.
   const feeUsd = checkAppFee(raw, fee, { amountRaw: input.amountRaw, currency: relayCurrency(input.from) });
-  const num = (v: unknown) => v == null || !Number.isFinite(Number(v)) ? null : Number(v);
+  const num = (v: unknown) => v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v);
+  // Quote v3 costs are signed dollar amounts (a cost is negative): Relay's own are its execution and platform fees. Gasless, Relay
+  // pays your network fee and its execution fee carries it, so nothing is added for it.
+  const cost = (k: string) => { const v = num(raw?.fees?.[k]?.usd); return v === null ? null : Math.abs(v); };
+  const relayFees = ["execution", "platform"].map(cost).filter((v): v is number => v !== null);
+  const gas = raw?.originGas, gasAmount = num(gas?.amountFormatted);
   return {
-    requestId: raw?.steps?.find((s: any) => s?.requestId)?.requestId ?? raw?.steps?.flatMap((s: any) => s?.items ?? []).find((i: any) => i?.data?.post?.body?.requestId)?.data.post.body.requestId ?? null,
+    // v3: one order id, at the top. Steps are flat (see RelayStep); a step in another shape is refused in prepare().
+    requestId: typeof raw?.requestId === "string" && raw.requestId ? raw.requestId : null,
     steps: Array.isArray(raw?.steps) ? raw.steps : [], amountRaw: input.amountRaw, gasless,
     fromChainId: relayChainId(input.from.network), toChainId: relayChainId(input.to.network),
     amountIn: String(inn?.amountFormatted ?? ""), amountOut: String(out?.amountFormatted ?? "0"),
@@ -76,10 +91,10 @@ export async function quote(input: { from: Asset; to: Asset; amountRaw: bigint; 
     amountOutUsd: num(out?.amountUsd), amountInUsd: num(inn?.amountUsd),
     impactPercent: num(raw?.details?.totalImpact?.percent), timeSeconds: num(raw?.details?.timeEstimate),
     // Relay's own fees, taken out of the price; MAXXING's fee is shown on its own line. The network fee of your own transaction
-    // is its own figure (networkFee), except gasless, where Relay pays it and takes it out of the swap with the rest.
-    feesUsd: (gasless ? ["gas", "relayer"] : ["relayer"]).reduce<number | null>((sum, k) => { const v = num(raw?.fees?.[k]?.amountUsd); return v === null ? sum : (sum ?? 0) + v; }, null),
-    networkFee: gasless || num(raw?.fees?.gas?.amountFormatted) === null ? null
-      : { amount: num(raw.fees.gas.amountFormatted)!, symbol: String(raw.fees.gas.currency?.symbol ?? input.from.network.nativeSymbol), usd: num(raw.fees.gas.amountUsd) },
+    // is its own figure (networkFee: v3's originGas), except gasless, where Relay pays it and takes it out of the swap with the rest.
+    feesUsd: relayFees.length ? relayFees.reduce((sum, v) => sum + v, 0) : null,
+    networkFee: gasless || gasAmount === null ? null
+      : { amount: gasAmount, symbol: String(gas?.currency?.symbol ?? input.from.network.nativeSymbol), usd: num(gas?.amountUsd) },
     rate: raw?.details?.rate != null ? String(raw.details.rate) : null,
     maxxingFee: fee ? { bps: fee.bps, usd: feeUsd } : null,
   };
@@ -237,7 +252,8 @@ function checkedAuthorization(item: RelaySign, q: Quote, from: string, pay: Asse
   if (BigInt(String(v.value ?? "-1")) !== q.amountRaw) refuse("isn't for exactly the amount you're swapping");
   if (Number(v.validAfter) > now) refuse("starts later than now");
   if (!(Number(v.validBefore) > now && Number(v.validBefore) <= now + AUTHORIZATION_MAX_SECONDS)) refuse("stays valid too long");
-  if (post?.method !== "POST" || !/^\/execute\/[a-z]+$/.test(post?.endpoint ?? "")) refuse("would be sent somewhere unexpected");
+  // Relay's permits endpoint only (v2; the retired v1 name is still accepted from Relay and is always sent to v2 by the API).
+  if (post?.method !== "POST" || !/^\/execute\/permits(?:\/v2)?$/.test(post?.endpoint ?? "")) refuse("would be sent somewhere unexpected");
   const typedData = { domain: sign.domain, types: { ReceiveWithAuthorization: RECEIVE_WITH_AUTHORIZATION }, primaryType: "ReceiveWithAuthorization", message: v } as unknown as TypedDataDefinition;
   const amount = Number(q.amountRaw) / 10 ** pay.decimals;
   const until = new Date(Number(v.validBefore) * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -271,19 +287,21 @@ export async function prepare(q: Quote, from: string, pay: Asset): Promise<Prepa
   const out: PreparedStep[] = [];
   let i = 0, sent = 0n;
   let allowanceFor: PreparedTx["needsAllowance"] | undefined; // set once the route's approval is checked; its deposit re-reads it
-  for (const step of q.steps) for (const item of step.items) {
+  for (const step of q.steps) {
+    // Quote v3: each step is one transaction or signature with its own data. Anything else (the old `items` lists) isn't read.
+    if (!step || typeof step !== "object" || "items" in step || !step.data || typeof step.data !== "object") throw new Error("Relay asked for a step the wallet doesn't know. Nothing was signed.");
     const label = step.action ?? step.description ?? step.id;
     if (step.kind === "signature") {
       // Gasless only across networks: on one network Relay's gasless route uses Permit2, which leaves a lasting allowance.
       if (q.toChainId === chainId) throw new Error(`Gasless swaps work between networks only. Turn off "Pay the network fee with ${pay.symbol}". Nothing was signed.`);
-      const authorization = checkedAuthorization(item.data as unknown as RelaySign, q, from, pay, chainId, contracts, label);
+      const authorization = checkedAuthorization(step.data as unknown as RelaySign, q, from, pay, chainId, contracts, label);
       const spender = String((authorization.typedData.message as { to: string }).to);
       if (!(await eip3009Supported(urls, pay.address!, spender))) throw new Error(`${pay.symbol} can't pay the network fee from the swap here. Turn off "Pay the network fee with ${pay.symbol}". Nothing was signed.`);
       out.push(authorization);
       continue;
     }
     if (step.kind !== "transaction") throw new Error("Relay asked for a step the wallet doesn't know. Nothing was signed.");
-    const data = { ...item.data };
+    const data = { ...step.data };
     if (Number(data.chainId) !== chainId) throw new Error("Relay asked for a transaction on another network than the one you pay from. Nothing was signed.");
     if (data.from.toLowerCase() !== from.toLowerCase()) throw new Error("Relay's transaction isn't from your address. Nothing was signed.");
     const to = data.to.toLowerCase(), call = data.data.toLowerCase();
@@ -361,8 +379,9 @@ export async function execute(prepared: Prepared, onProgress: (text: string) => 
     onProgress(`${step.label} (${i + 1} of ${prepared.steps.length})`);
     if (step.kind === "signature") {
       const signature = await signing.evmSignTypedData(step.typedData);
-      const response = await fetch(`${RELAY_API}${step.post.endpoint}?signature=${encodeURIComponent(signature)}`, {
-        method: "POST", headers: { "content-type": "application/json" }, credentials: "omit", referrerPolicy: "no-referrer", body: JSON.stringify(step.post.body),
+      // Handed to Relay's permits endpoint through MAXXING's API (its Relay key); the endpoint was checked in checkedAuthorization.
+      const response = await fetch(`${RELAY_PROXY}/permits`, {
+        method: "POST", headers: APP_HEADERS, credentials: "omit", referrerPolicy: "no-referrer", body: JSON.stringify({ endpoint: step.post.endpoint, body: step.post.body, signature }),
       });
       if (!response.ok) throw new Error(((await response.json().catch(() => ({}))) as { message?: string }).message ?? `Relay didn't take the authorization (${response.status}).`);
       continue;
@@ -407,9 +426,14 @@ export async function status(requestId: string): Promise<string> {
   return (await statusDetail(requestId)).state;
 }
 
-/** Where a Relay request stands, with the payout transaction(s) on the destination network once Relay has sent them. */
+/**
+ * Where a Relay request stands (status v3, through MAXXING's API), with the payout transaction(s) on the destination network once
+ * Relay has sent them. The API reads a `failure` as final only once Relay gives its refund-fail reason; before that it says pending.
+ * An answer that isn't one (the API or Relay down) is an error, so nothing is settled on it.
+ */
 export async function statusDetail(requestId: string): Promise<{ state: string; outHashes: string[] }> {
-  const response = await fetch(`${RELAY_API}/intents/status/v3?requestId=${encodeURIComponent(requestId)}`, { credentials: "omit", referrerPolicy: "no-referrer" });
+  const response = await fetch(`${RELAY_PROXY}/status?requestId=${encodeURIComponent(requestId)}`, { headers: { "x-maxxing-app": APP_HEADERS["x-maxxing-app"] }, credentials: "omit", referrerPolicy: "no-referrer" });
+  if (!response.ok) throw new Error(`Couldn't read the swap's status (${response.status}).`);
   const raw: any = await response.json().catch(() => ({}));
   const outHashes = (Array.isArray(raw?.txHashes) ? raw.txHashes : []).filter((h: unknown): h is string => typeof h === "string" && h.length > 0);
   return { state: String(raw?.status ?? "waiting").toLowerCase(), outHashes };

@@ -336,8 +336,9 @@ test("swap fee: from admin's public config, capped at 2%; off or without a recip
   assert.deepEqual(feeFromConfig(cfg({ "extension.swapFee.percent": 5 })), { bps: MAX_FEE_BPS, recipient: R }, "a bad config is capped at 2%");
   assert.equal(feeFromConfig(null), null, "no answer from the API: no fee");
   assert.equal(feePercent(85), "0.85%"); assert.equal(feePercent(200), "2%"); assert.equal(feePercent(50), "0.5%");
-  // The quote's app fee against the fee shown (dollars, or the input token's own units).
-  const quoteWith = (appUsd: string | null, amount = "0", currency = "0x0") => ({ fees: { app: { amount, amountUsd: appUsd, currency: { address: currency } } }, details: { currencyIn: { amountUsd: "1000" } } });
+  // The quote's app fee against the fee shown (dollars, or the input token's own units). Relay quote v3: the fee's dollars are a
+  // cost (negative `usd`), and its currency is the fees' shared one.
+  const quoteWith = (appUsd: string | null, amount = "0", currency = "0x0") => ({ fees: { app: { amount, usd: appUsd === null ? null : `-${appUsd}` }, currency: { address: currency } }, details: { currencyIn: { amountUsd: "1000" } } });
   const fee = { bps: 85, recipient: R }, input = { amountRaw: 10n ** 9n, currency: "0xUSDC" };
   assert.equal(checkAppFee(quoteWith("8.5"), fee, input), 8.5);
   assert.equal(checkAppFee(quoteWith("8.6"), fee, input), 8.6, "rounding is allowed");
@@ -357,9 +358,13 @@ test("swap fee: from admin's public config, capped at 2%; off or without a recip
   globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith("/v1/config")) return new Response(JSON.stringify({ values: cfg({}) }));
+    assert.equal(url, "https://api.maxxing.ad/v1/wallet-apps/relay/quote", "quoted through MAXXING's API, never Relay's own quote endpoint");
+    assert.doesNotMatch(JSON.stringify(init?.headers ?? {}), /x-api-key/i, "no Relay key from the extension");
     sent = JSON.parse(String(init?.body));
-    return new Response(JSON.stringify({ steps: [], fees: { app: { amount: appUsd === "0" ? "0" : "1", amountUsd: appUsd, currency: { address: "0x0" } },
-        gas: { amountFormatted: "0.00002", amountUsd: "0.05", currency: { symbol: "ETH" } }, relayer: { amountUsd: "0.3" } },
+    // Relay quote v3: costs as negative dollars, the fees' shared currency, and originGas for your own transaction's network fee.
+    return new Response(JSON.stringify({ requestId: `0x${"ab".repeat(32)}`, steps: [], fees: { app: { amount: appUsd === "0" ? "0" : "1", usd: appUsd === "0" ? "0" : `-${appUsd}` },
+        execution: { usd: "-0.25", amount: "1" }, platform: { usd: "-0.05", amount: "1" }, swap: { usd: "-0.9", amount: "0" }, currency: { address: "0x0" } },
+      originGas: { amountFormatted: "0.00002", amountUsd: "0.05", currency: { symbol: "ETH" } },
       details: { recipient: user, currencyIn: { amountUsd: "1000" }, currencyOut: { amountFormatted: "1000", currency: { chainId: 8453, address: USDC, decimals: 6 } } } }));
   }) as typeof fetch;
   try {
@@ -369,7 +374,8 @@ test("swap fee: from admin's public config, capped at 2%; off or without a recip
     assert.deepEqual(sent.appFees, [{ recipient: R, fee: "85" }]);
     assert.deepEqual(q.maxxingFee, { bps: 85, usd: 8.5 });
     assert.deepEqual(q.networkFee, { amount: 0.00002, symbol: "ETH", usd: 0.05 }, "your own transaction's network fee, on its own line");
-    assert.equal(q.feesUsd, 0.3, "Relay's fees are what comes out of the price, not the network fee on top");
+    assert.equal(q.feesUsd, 0.3, "Relay's fees (execution and platform) are what comes out of the price, not the network fee on top");
+    assert.equal(q.requestId, `0x${"ab".repeat(32)}`, "v3's one order id, from the top of the quote");
     appUsd = "12";
     await assert.rejects(relay.quote({ from: eth, to: usdc, amountRaw: 10n ** 18n, user, recipient: user }), /more than the MAXXING fee shown/);
     appUsd = "0";

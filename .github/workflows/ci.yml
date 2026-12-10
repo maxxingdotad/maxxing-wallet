@@ -25,7 +25,7 @@ jobs:
       - run: pnpm --filter @maxxing/wallet-sdk build
       # The MIT package must contain none of the source-available wallet code.
       - name: SDK bundle has no wallet code
-        run: "! grep -rlE 'wallet-core|wallet-frame|maxxing.walletOneTap|maxxing.wallet.v3' packages/sdk/dist"
+        run: "! grep -rlE 'wallet-core|wallet-frame|maxxing.walletTrades|maxxing.wallet.v3' packages/sdk/dist"
 
   core:
     runs-on: ubuntu-latest

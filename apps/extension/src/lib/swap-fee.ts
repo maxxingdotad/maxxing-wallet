@@ -46,9 +46,12 @@ const num = (v: unknown) => v == null || v === "" || !Number.isFinite(Number(v))
  * quote charges more than shown (2% and a cent of rounding allowed), charges one when none was shown, or can't be checked.
  */
 export function checkAppFee(raw: any, fee: SwapFee, input: { amountRaw: bigint; currency: string }): number | null {
+  // Relay quote v3: `fees.app` gives the fee's raw `amount` and its dollar `usd` (a cost, written negative); its currency is the
+  // fees' shared `fees.currency` unless the fee names its own.
   const app = raw?.fees?.app;
   const appAmount = (() => { try { return BigInt(String(app?.amount ?? "0")); } catch { return 0n; } })();
-  const appUsd = num(app?.amountUsd);
+  const appUsdSigned = num(app?.usd), appUsd = appUsdSigned === null ? null : Math.abs(appUsdSigned);
+  const appCurrency = String(app?.currency?.address ?? raw?.fees?.currency?.address ?? "");
   if (!fee) {
     if (appAmount > 0n || (appUsd ?? 0) > 0) throw new Error("This quote charges a fee you weren't shown. Nothing was signed.");
     return null;
@@ -58,7 +61,7 @@ export function checkAppFee(raw: any, fee: SwapFee, input: { amountRaw: bigint; 
     if (appUsd > inUsd * fee.bps / 10_000 * 1.02 + 0.01) throw new Error("This quote charges more than the MAXXING fee shown. Nothing was signed.");
     return appUsd;
   }
-  const sameToken = String(app?.currency?.address ?? "").toLowerCase() === input.currency.toLowerCase();
+  const sameToken = appCurrency !== "" && appCurrency.toLowerCase() === input.currency.toLowerCase();
   if (sameToken) {
     if (appAmount * 10_000n > input.amountRaw * BigInt(fee.bps) * 102n / 100n + 10_000n) throw new Error("This quote charges more than the MAXXING fee shown. Nothing was signed.");
     return appUsd;

@@ -68,10 +68,12 @@ screen can't show faithfully is refused.
 [`apps/wallet/src/consent.ts`](../apps/wallet/src/consent.ts),
 [`packages/core/src/review.ts`](../packages/core/src/review.ts)
 
-**One-tap trading (optional, off by default).** For fast trading on maxxing.ad, you can turn on one-tap trading for a wallet in
-the wallet's own settings, after entering your password. While it is on and that wallet is open, maxxing.ad's requests are signed
-without a prompt. It never applies to other sites. The setting is stored per wallet on your device, and you can turn it off with
-one tap. Nothing maxxing.ad sends can turn it on; only the wallet's own screen can.
+**Trades on maxxing.ad.** Buys, sells and launches on maxxing.ad sign with no wallet screen, while the wallet is open, when the
+wallet itself recognizes them as MAXXING trades (MAXXING's router orders, or gas-free batches that only pay Relay and MAXXING's fee
+wallet) and they fit a daily limit in dollar coins. The contracts and the limit come from MAXXING's API, read by the wallet itself.
+Anything else from maxxing.ad, and everything from other sites, shows the screen first. "Ask me before every trade", in the
+wallet's own settings, makes every trade ask; it is stored per wallet on your device, and nothing maxxing.ad sends can change it.
+[`packages/core/src/trade-autosign.ts`](../packages/core/src/trade-autosign.ts),
 [`packages/core/src/approvals.ts`](../packages/core/src/approvals.ts)
 
 ## What leaves your device
@@ -108,10 +110,11 @@ These are the points where you still rely on MAXXING. We list them so you can ju
    repository, so that each one matches a public commit anyone can rebuild and compare. Even then, a web user trusts each deployed
    version as it loads. The MAXXING browser extension, built reproducibly from tagged public code and installed once, is meant to
    remove this trust point for the people who use it.
-2. **One-tap trading, if you turn it on.** With one-tap trading on, maxxing.ad's code (which is not in this repository) can have
-   your open wallet sign without asking you: EVM messages, typed data, transactions and EIP-7702 authorizations (to the one
-   contract in point 4 only), and Solana messages and transactions. With it off, which is the default, maxxing.ad gets nothing
-   without your approval. In both cases the wallet never reveals your keys or phrase.
+2. **Trades on maxxing.ad.** maxxing.ad's code (which is not in this repository) can have your open wallet sign a recognized
+   MAXXING trade without asking you, within the daily limit: a MAXXING router order for your address, or a gas-free batch that
+   only approves a limited amount to Relay, calls Relay and pays MAXXING's fee wallet, with its first EIP-7702 authorization (to
+   the one contract in point 4 only). It can't send your money anywhere else without your approval, and with "Ask me before every
+   trade" on it gets nothing without your approval. In every case the wallet never reveals your keys or phrase.
 3. **Which site counts as maxxing.ad.** The home site's addresses are built into the wallet
    ([`apps/wallet/src/first-party.ts`](../apps/wallet/src/first-party.ts)), and a production build accepts `https://` addresses
    only. A build can replace the list through the `VITE_WALLET_APPS` setting. Every build publishes the list it uses at
@@ -151,9 +154,9 @@ Three of them check the claims on this page directly:
 - [`apps/wallet/tests/no-leak.test.ts`](../apps/wallet/tests/no-leak.test.ts) runs every request the wallet window can send while
   a wallet is open and records URLs, headers and bodies, text and binary. It fails if any of them carries the phrase, a key or the
   password, and it fails if a file starts using the network, other windows or workers without being reviewed.
-- [`apps/wallet/tests/consent.test.ts`](../apps/wallet/tests/consent.test.ts) checks that by default every kind of signature is
-  shown and approved first, that declining signs nothing, that what was approved is what was signed, and that one-tap trading can
-  be turned on only from the wallet's own screen with the password.
+- [`apps/wallet/tests/consent.test.ts`](../apps/wallet/tests/consent.test.ts) checks that every kind of signature that isn't a
+  recognized trade is shown and approved first, that declining signs nothing, that what was approved is what was signed, that a
+  recognized trade signs with no screen only within the daily limit, and that a send or an unknown signature always asks.
 
 **Watch the network.** Open `wallet.maxxing.ad` with your browser's developer tools on the Network tab and use the wallet. Your
 browser enforces the pages' Content-Security-Policy, set in [`apps/wallet/vercel.json`](../apps/wallet/vercel.json):

@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { WalletScreen, WalletScreenResult } from "../protocol";
 import * as vault from "@maxxing/wallet-core/vault";
-import { DEFAULT_ONE_TAP_LIMIT, forgetWallet, oneTapLimitUsd, oneTapSpentCents, oneTapUntil, setOneTap, ONE_TAP_DURATIONS, ONE_TAP_LIMITS, type OneTapDuration, type OneTapLimit } from "@maxxing/wallet-core/approvals";
+import { askBeforeTrades, forgetWallet, setAskBeforeTrades, tradeSpentCents } from "@maxxing/wallet-core/approvals";
+import type { TradePolicy } from "@maxxing/wallet-core/trade-autosign";
+import { tradePolicy } from "../trade-policy";
 import type { ApprovalView } from "../consent";
 import { NewPassword, PasswordForm } from "./Password";
 import "./styles.css";
 
-export const SCREENS: WalletScreen[] = ["create", "unlock", "restore", "backup", "reveal", "export-keys", "change-pin", "remove", "passkey", "one-tap"];
+export const SCREENS: WalletScreen[] = ["create", "unlock", "restore", "backup", "reveal", "export-keys", "change-pin", "remove", "passkey", "trades", "one-tap"];
 
 let root: Root | null = null;
 let closeCurrent: ((result: WalletScreenResult) => void) | null = null;
@@ -61,9 +63,15 @@ function ApprovalSheet({ view, finish }: { view: ApprovalView; finish: (result: 
         {view.warnings.map((line, i) => <p key={i} className="error" role="alert">{line}</p>)}
         {view.rows.length > 0 && <dl className="rows">{view.rows.map(([label, value], i) => <div key={i}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
         {view.text && <pre className={`message${view.text.raw ? " raw" : ""}`}>{view.text.text}</pre>}
+        {view.details && view.details.length > 0 && (
+          <details className="details">
+            <summary>Details</summary>
+            <dl className="rows">{view.details.map(([label, value], i) => <div key={i}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+          </details>
+        )}
         <button type="button" className="primary" autoFocus onClick={() => finish({ done: true })}>Approve</button>
         <button type="button" className="secondary" onClick={decline}>Decline</button>
-        <footer className="sheet-foot">Only approve what you expect. One-tap trading can skip this; it's off unless you turn it on.</footer>
+        <footer className="sheet-foot">Only approve what you expect.</footer>
       </section>
     </div>
   );
@@ -129,7 +137,7 @@ function Sheet({ screen, finish }: { screen: WalletScreen; finish: (result: Wall
         {screen === "change-pin" && <ChangePin done={done} />}
         {screen === "remove" && <Remove done={done} close={close} />}
         {screen === "passkey" && <Passkey done={done} />}
-        {screen === "one-tap" && <OneTap done={done} />}
+        {(screen === "trades" || screen === "one-tap") && <TradeAsks done={done} />}
         <footer className="sheet-foot">Only you can open your wallet</footer>
       </section>
     </div>
@@ -441,44 +449,27 @@ function Passkey({ done }: { done: () => void }) {
 }
 
 /**
- * One-tap trading on maxxing.ad, per wallet. Off by default: every signature is shown first. Turning it on takes the password and a clear
- * choice; turning it off takes one tap. Only this screen, inside the wallet, can change it.
+ * "Ask me before every trade", per wallet. Off by default: MAXXING trades on maxxing.ad sign with no screen, up to MAXXING's daily
+ * cap. On, every trade shows the wallet screen. Only this screen, inside the wallet, can change it. No password either way: asking
+ * more is always safe, and asking less is the default.
  */
-function OneTap({ done }: { done: () => void }) {
+function TradeAsks({ done }: { done: () => void }) {
   const active = safeAccounts().find(a => a.id === vault.activePlatformWalletId());
-  const [until, setUntil] = useState(() => oneTapUntil(active?.id));
-  const [duration, setDuration] = useState<OneTapDuration>("day");
-  const [limit, setLimit] = useState<OneTapLimit>(DEFAULT_ONE_TAP_LIMIT);
-  const [askPin, setAskPin] = useState(false);
+  const [ask, setAsk] = useState(() => askBeforeTrades(active?.id));
+  const [policy, setPolicy] = useState<TradePolicy | null | undefined>(undefined);
+  useEffect(() => { let live = true; void tradePolicy().then(next => { if (live) setPolicy(next); }); return () => { live = false; }; }, []);
   if (!active) return <p className="error" role="alert">{friendly("NO_PLATFORM_WALLET")}</p>;
-  if (askPin) return <CurrentPassword title="Enter your password" subtitle="To turn on one-tap trading." onPassword={async pin => { await vault.checkPlatformPin(pin); setOneTap(active.id, true, duration, Date.now(), limit); setUntil(oneTapUntil(active.id)); setAskPin(false); }} />;
   const dollars = (value: number) => value.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: value % 1 ? 2 : 0 });
-  if (until) {
-    const cap = oneTapLimitUsd(active.id) ?? 0, used = Number(oneTapSpentCents(active.id)) / 100;
-    return <>
-    <h1>One-tap trading is on</h1>
-    <p>maxxing.ad can sign trades, sign-ins and other requests with this wallet without asking you each time, while the wallet is open, until <b>{new Date(until).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}</b>. Then it asks again.</p>
-    <p>Daily limit: <b>{dollars(cap)}</b> in dollar coins, {dollars(Math.max(0, cap - used))} left for the last 24 hours. Past it, each request asks you.</p>
-    <p className="muted">Partner sites always ask, and so does turning on gasless trading for this wallet.</p>
-    <button type="button" className="danger" autoFocus onClick={() => { setOneTap(active.id, false); setUntil(null); done(); }}>Turn off</button>
-    <button type="button" className="secondary" onClick={done}>Keep it on</button>
-  </>;
-  }
+  const cap = policy?.dailyCapUsd ?? null, used = Number(tradeSpentCents(active.id)) / 100;
+  const asking = ask || policy?.enabled === false || policy === null;
   return <>
-    <h1>One-tap trading on maxxing.ad</h1>
-    <p>Right now your wallet shows you every request from maxxing.ad, and nothing is signed until you approve it.</p>
-    <p>With one-tap trading, maxxing.ad can sign trades, sign-ins and other requests with this wallet <b>without asking you</b>, whenever the wallet is open. Turn it on only if you trust maxxing.ad to act for you. You can turn it off here at any time.</p>
-    <fieldset className="durations">
-      <legend>For how long</legend>
-      {ONE_TAP_DURATIONS.map(item => <button key={item.id} type="button" className={duration === item.id ? "on" : ""} aria-pressed={duration === item.id} onClick={() => setDuration(item.id)}>{item.label}</button>)}
-    </fieldset>
-    <fieldset className="durations">
-      <legend>Up to, per 24 hours</legend>
-      {ONE_TAP_LIMITS.map(value => <button key={value} type="button" className={limit === value ? "on" : ""} aria-pressed={limit === value} onClick={() => setLimit(value)}>{dollars(value)}</button>)}
-    </fieldset>
-    <p className="muted">The limit counts dollar coins (USDC, USDT, USDG) this wallet sends or lets a trade spend. Past it, or for an unlimited approval, each request asks you.</p>
-    <button type="button" className="primary" onClick={() => setAskPin(true)}>Turn on</button>
-    <button type="button" className="secondary" autoFocus onClick={done}>Keep asking me</button>
+    <h1>Trading on maxxing.ad</h1>
+    {asking
+      ? <p>Your wallet shows you every trade before it signs, and nothing is signed until you approve it.</p>
+      : <p>Buys, sells and launches on maxxing.ad sign straight away, with no wallet screen. Sends, withdrawals, other sites and anything your wallet doesn't recognize as a trade always ask.</p>}
+    {!asking && cap !== null && <p className="muted">After {dollars(cap)} of trades in 24 hours, each trade asks you ({dollars(Math.max(0, cap - used))} left now).</p>}
+    <label className="toggle"><input type="checkbox" checked={ask} onChange={event => { setAskBeforeTrades(active.id, event.target.checked); setAsk(event.target.checked); }} /> Ask me before every trade</label>
+    <button type="button" className="primary" autoFocus onClick={done}>Done</button>
   </>;
 }
 

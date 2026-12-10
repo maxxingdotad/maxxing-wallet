@@ -16,8 +16,11 @@ Object.defineProperty(globalThis, "navigator", { configurable: true, value: { lo
 
 const vault = await import("@maxxing/wallet-core/vault");
 const signing = await import("@maxxing/wallet-core/signing");
-const { oneTapEnabled, setOneTap, forgetWallet } = await import("@maxxing/wallet-core/approvals");
+const { askBeforeTrades, setAskBeforeTrades, forgetWallet } = await import("@maxxing/wallet-core/approvals");
 const { approvalView, signWithConsent, USER_REJECTED, SIGNING_METHODS } = await import("../src/consent");
+const { setTradePolicySource } = await import("../src/trade-policy");
+// No policy until a test sets one: every trade asks.
+setTradePolicySource(async () => null);
 
 const ORIGIN = "https://maxxing.ad", PIN = "246810";
 const SIGNERS: Record<string, (p: any) => unknown> = {
@@ -38,7 +41,7 @@ const run = (method: (typeof SIGNING_METHODS)[number], params: unknown, ask: (v:
 
 test("by default every signature from maxxing.ad is shown first, and nothing is signed unless approved", async () => {
   const wallet = await vault.createPlatformWallet(PIN);
-  assert.equal(oneTapEnabled(vault.activePlatformWalletId()), false, "one-tap is off for a new wallet");
+  assert.equal(askBeforeTrades(vault.activePlatformWalletId()), false, "a new wallet doesn't ask before trades, but nothing here is a trade");
 
   for (const [method, params] of [["evm.signMessage", { message: "hello" }], ["evm.signTypedData", TYPED], ["evm.signTransaction", { transaction: TX }],
     ["evm.signAuthorization", { address: signing.ALLOWED_DELEGATE, chainId: 8453, nonce: 0 }], ["solana.signBytes", { bytes: new TextEncoder().encode("hello") }]] as const) {
@@ -74,46 +77,84 @@ test("a request that can't be shown exactly is refused, and a locked wallet asks
   await vault.unlockPlatformWallet(PIN);
 });
 
-test("one-tap trading, once the user turns it on, signs maxxing.ad's requests without a prompt; off again, it asks again", async () => {
-  const id = vault.activePlatformWalletId()!;
-  setOneTap(id, true);
-  const silent = screen(false);
-  assert.ok(await run("evm.signMessage", { message: "trade" }, silent.ask));
-  assert.equal(silent.shown.length, 0, "no prompt with one-tap on");
-  setOneTap(id, false);
-  await assert.rejects(run("evm.signMessage", { message: "trade" }, silent.ask), (e: Error) => e.message === USER_REJECTED);
-  assert.equal(silent.shown.length, 1, "prompts again once turned off");
+// ── MAXXING trades sign with no screen ──
+const ROUTER = "0x7777777777777777777777777777777777777777";
+const PROXY = "0x3333333333333333333333333333333333333333";
+const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const policy = (over: object = {}) => ({ enabled: true, dailyCapUsd: 100, feeWallets: [], networks: { "eip155:8453": { routers: [ROUTER], relay: [PROXY] } }, ...over });
+const buyOrder = (trader: string, router = ROUTER) => ({
+  domain: { name: "MAXXING Router", version: "1", chainId: 8453, verifyingContract: router },
+  types: { BuyOrder: [{ name: "trader", type: "address" }, { name: "token", type: "address" }, { name: "amountIn", type: "uint256" }, { name: "minTokensOut", type: "uint256" }, { name: "deadline", type: "uint256" }, { name: "nonce", type: "uint256" }, { name: "referrer", type: "address" }] },
+  primaryType: "BuyOrder",
+  message: { trader, token: "0x9999999999999999999999999999999999999999", amountIn: "1000", minTokensOut: "1", deadline: "1900000000", nonce: "0", referrer: "0x0000000000000000000000000000000000000000" },
+});
+const fromHome = (method: (typeof SIGNING_METHODS)[number], params: unknown, ask: (v: any) => Promise<boolean>, appId = "maxxing") =>
+  signWithConsent(method, params, ORIGIN, ask, p => SIGNERS[method]!(p), appId);
 
-  // One-tap is per wallet: another wallet still asks, and removing a wallet drops its choice.
-  setOneTap(id, true);
-  await vault.createPlatformWallet(PIN, "Second");
-  const second = screen(false);
-  await assert.rejects(run("evm.signMessage", { message: "x" }, second.ask));
-  assert.equal(second.shown.length, 1);
-  forgetWallet(id);
-  assert.equal(oneTapEnabled(id), false);
-  // A damaged or forged record counts as off: a bad flag, no end time, or an end further away than the longest choice.
-  const current = vault.activePlatformWalletId()!, now = Date.now();
-  localStorage.setItem("maxxing.walletOneTap.v2", JSON.stringify({ version: 2, wallets: { [current]: { on: "yes", since: 1, until: now + 1000 } } }));
-  assert.equal(oneTapEnabled(current), false);
-  localStorage.setItem("maxxing.walletOneTap.v2", JSON.stringify({ version: 2, wallets: { [current]: { on: true, since: now } } }));
-  assert.equal(oneTapEnabled(current), false);
-  localStorage.setItem("maxxing.walletOneTap.v2", JSON.stringify({ version: 2, wallets: { [current]: { on: true, since: now, until: now + 30 * 86_400_000 } } }));
-  assert.equal(oneTapEnabled(current), false);
+test("a MAXXING trade from maxxing.ad signs with no screen; Ask me before every trade, another app, or no policy shows it", async () => {
+  const id = vault.activePlatformWalletId()!, wallet = vault.platformWalletPublic()!;
+  setTradePolicySource(async () => policy());
+  const silent = screen(false);
+  const signature = await fromHome("evm.signTypedData", buyOrder(wallet.evm), silent.ask) as `0x${string}`;
+  assert.equal(silent.shown.length, 0, "a MAXXING Router order for this wallet signs with no screen");
+  assert.ok(await verifyTypedData({ address: wallet.evm, ...(buyOrder(wallet.evm) as any), signature }));
+
+  // Not a trade: another contract's "BuyOrder", an order for someone else, a message, a plain send. Each shows the screen.
+  for (const [method, params] of [["evm.signTypedData", buyOrder(wallet.evm, "0x1111111111111111111111111111111111111111")], ["evm.signTypedData", buyOrder("0x2222222222222222222222222222222222222222")],
+    ["evm.signMessage", { message: "trade" }], ["evm.signTransaction", { transaction: TX }], ["evm.signAuthorization", { address: signing.ALLOWED_DELEGATE, chainId: 8453, nonce: 0 }]] as const) {
+    const asked = screen(false);
+    await assert.rejects(fromHome(method, params, asked.ask), (e: Error) => e.message === USER_REJECTED, `${method} asks`);
+    assert.equal(asked.shown.length, 1, `${method}: shown`);
+  }
+
+  // Another first-party app's trade asks; so does every trade once the user chooses to be asked, until they choose otherwise.
+  const other = screen(false);
+  await assert.rejects(fromHome("evm.signTypedData", buyOrder(wallet.evm), other.ask, "maxxing-developers"));
+  assert.equal(other.shown.length, 1);
+  setAskBeforeTrades(id, true);
+  const asking = screen(false);
+  await assert.rejects(fromHome("evm.signTypedData", buyOrder(wallet.evm), asking.ask));
+  assert.equal(asking.shown.length, 1, "Ask me before every trade shows every trade");
+  setAskBeforeTrades(id, false);
+
+  // Admin's switch off, or no policy at all (the API can't be read): every trade asks.
+  for (const source of [async () => policy({ enabled: false }), async () => { throw new Error("offline"); }, async () => ({ nonsense: true })]) {
+    setTradePolicySource(source);
+    const asked = screen(false);
+    await assert.rejects(fromHome("evm.signTypedData", buyOrder(wallet.evm), asked.ask));
+    assert.equal(asked.shown.length, 1);
+  }
 });
 
-test("one-tap always ends: it asks again once the chosen time is up, and never covers a gasless-trading authorization", async () => {
-  const id = vault.activePlatformWalletId()!;
-  const start = Date.now();
-  setOneTap(id, true, "hour", start);
-  assert.equal(oneTapEnabled(id, start + 59 * 60_000), true);
-  assert.equal(oneTapEnabled(id, start + 61 * 60_000), false, "an hour later it is off");
-  assert.throws(() => setOneTap(id, true, "forever" as never), /ONE_TAP_DURATION_INVALID/);
-  setOneTap(id, true, "week");
-  const asked = screen(false);
-  await assert.rejects(run("evm.signAuthorization", { address: signing.ALLOWED_DELEGATE, chainId: 8453, nonce: 0 }, asked.ask), (e: Error) => e.message === USER_REJECTED);
-  assert.equal(asked.shown.length, 1, "the authorization was shown even with one-tap on");
-  setOneTap(id, false);
+test("a gas-free trade batch signs with no screen until the day's cap; past it, and for a send, it asks", async () => {
+  const wallet = vault.platformWalletPublic()!;
+  setTradePolicySource(async () => policy({ dailyCapUsd: 100 }));
+  const { encodeFunctionData, parseAbi } = await import("viem");
+  const erc20 = parseAbi(["function approve(address spender, uint256 amount) returns (bool)", "function transfer(address to, uint256 amount) returns (bool)"]);
+  const relay = parseAbi(["function transferAndMulticall(address[] tokens, uint256[] amounts, (address target, bool allowFailure, uint256 value, bytes callData)[] calls, address refundTo, address nftRecipient, bytes metadata) payable"]);
+  const batch = (calls: { to: string; data: string }[]) => ({
+    domain: { name: "Calibur", version: "1.0.0", chainId: 8453, verifyingContract: wallet.evm, salt: `0x${"00".repeat(32)}` },
+    types: { SignedBatchedCall: [{ name: "batchedCall", type: "BatchedCall" }, { name: "nonce", type: "uint256" }, { name: "keyHash", type: "bytes32" }, { name: "executor", type: "address" }, { name: "deadline", type: "uint256" }],
+      BatchedCall: [{ name: "calls", type: "Call[]" }, { name: "revertOnFailure", type: "bool" }], Call: [{ name: "to", type: "address" }, { name: "value", type: "uint256" }, { name: "data", type: "bytes" }] },
+    primaryType: "SignedBatchedCall",
+    message: { batchedCall: { calls: calls.map(call => ({ ...call, value: "0" })), revertOnFailure: true }, nonce: "0", keyHash: `0x${"00".repeat(32)}`, executor: "0x0000000000000000000000000000000000000000", deadline: "0" },
+  });
+  const trade = (usd: bigint) => batch([
+    { to: USDC, data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [PROXY, usd * 1_000_000n] }) },
+    { to: PROXY, data: encodeFunctionData({ abi: relay, functionName: "transferAndMulticall", args: [[USDC], [usd * 1_000_000n], [], wallet.evm, wallet.evm, "0x"] }) },
+  ]);
+  const quiet = screen(false);
+  await fromHome("evm.signTypedData", trade(60n), quiet.ask);
+  assert.equal(quiet.shown.length, 0, "$60 of a $100 cap: no screen");
+  const over = screen(false);
+  await assert.rejects(fromHome("evm.signTypedData", trade(50n), over.ask));
+  assert.equal(over.shown.length, 1, "$60 + $50 passes the cap: the screen");
+  // A Cash send to someone, even small, is never a trade.
+  const send = screen(false);
+  await assert.rejects(fromHome("evm.signTypedData", batch([{ to: USDC, data: encodeFunctionData({ abi: erc20, functionName: "transfer", args: ["0x2222222222222222222222222222222222222222", 1_000_000n] }) }]), send.ask));
+  assert.equal(send.shown.length, 1);
+  // Removing a wallet drops its choice and spend.
+  forgetWallet(vault.activePlatformWalletId()!);
 });
 
 test("approval screens say what each request is", () => {
@@ -131,14 +172,14 @@ test("approval screens say what each request is", () => {
   assert.ok(permit.warnings.length);
 });
 
-test("the frame signs only through consent, and one-tap can only be turned on from the wallet's own screen with the password", () => {
+test("the frame signs only through consent, and only the wallet's own screen changes Ask me before every trade", () => {
   const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
   assert.match(main, /isSigningMethod\(request\.method\) \? withConsent\(/, "every signing method goes through consent");
-  assert.doesNotMatch(main, /setOneTap/, "no app request can change one-tap");
+  assert.doesNotMatch(main, /setAskBeforeTrades|setTradePolicySource/, "no app request can change the choice or the policy");
   const screens = readFileSync(new URL("../src/ui/screens.tsx", import.meta.url), "utf8");
-  assert.match(screens, /checkPlatformPin\(pin\); setOneTap\(active\.id, true, duration, Date\.now\(\), limit\)/, "turning it on takes the password, a chosen time and a daily limit");
+  assert.match(screens, /setAskBeforeTrades\(active\.id, event\.target\.checked\)/, "the wallet's own screen holds the switch");
   const consent = readFileSync(new URL("../src/consent.ts", import.meta.url), "utf8");
-  assert.match(consent, /!spend\.unbounded && useOneTapAllowance\(walletId, spend\.cents\)\) return sign\(params\)/, "one-tap signs only within the daily limit");
+  assert.match(consent, /!trade\.spend\.unbounded && useTradeAllowance\(walletId, trade\.spend\.cents, policy\.dailyCapUsd\)/, "trades sign quietly only within the daily cap");
   // Private keys: only the wallet's own export screen shows them, after a warning, a tick and the password; no request can read them.
   assert.doesNotMatch(main, /revealPlatformPrivateKeys/, "no app request can read the private keys");
   const exportScreen = screens.slice(screens.indexOf("function ExportKeys"), screens.indexOf("function SecretKey"));

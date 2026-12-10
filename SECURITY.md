@@ -38,7 +38,7 @@ In scope:
 Out of scope:
 
 - the limits that [Self-custody](docs/SELF-CUSTODY.md) and the [threat model](docs/THREAT-MODEL.md) already state, such as offline guessing of a weak password against a copied browser
-  profile, or one-tap trading behaving as described once a user turns it on;
+  profile, or trades on maxxing.ad signing with no screen within the daily limit, as described;
 - issues that need a device or browser that is already compromised;
 - missing best-practice headers with no demonstrated impact.
 

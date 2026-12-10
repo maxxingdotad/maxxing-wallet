@@ -2,7 +2,7 @@
  * Apps allowed to use this wallet, and the websites each may use it from.
  *
  * MAXXING is built in: it embeds this site in a hidden frame, which shows the user every signature request for approval
- * (unless the user turned on one-tap trading for the wallet; see consent.ts). Every other app is registered by its developer
+ * (except MAXXING trades, which sign with no screen unless the user asks first; see consent.ts). Every other app is registered by its developer
  * in the developer dashboard, reviewed by MAXXING, and read here from the API. Those apps never embed the frame; they open
  * the wallet window, where the user approves them and confirms each signature.
  * VITE_WALLET_APPS (JSON array of {id,name,origins}) replaces the built-in first-party list at build time; every build
@@ -29,7 +29,7 @@ function configured(): WalletApp[] {
   return env.DEV ? DEVELOPMENT : PRODUCTION;
 }
 
-/** First-party apps: they embed the frame. Their requests are shown for approval unless the user turned on one-tap trading. */
+/** First-party apps: they embed the frame. Their requests are shown for approval; MAXXING trades sign with no screen (consent.ts). */
 export const WALLET_APPS = configured();
 
 export function appForOrigin(origin: string): WalletApp | null {

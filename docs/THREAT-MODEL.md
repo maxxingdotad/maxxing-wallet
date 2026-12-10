@@ -15,7 +15,7 @@ it: see [SECURITY.md](../SECURITY.md) or [developers.maxxing.ad/security](https:
 | A website signing something you didn't approve | Malware on your device, or a browser that is already compromised |
 | A website reading your keys, phrase or password | Someone who copies your browser's storage and guesses a weak password offline |
 | A leak of MAXXING's servers or database exposing your keys | Losing your phrase and your device at the same time |
-| A changed SDK package on npm going unnoticed | What you approve yourself, including one-tap trading and app permissions you turned on |
+| A changed SDK package on npm going unnoticed | What you approve yourself, including trades on maxxing.ad within the daily limit and app permissions you turned on |
 | Someone using your browser after you sign out, without your password | A tampered `wallet.maxxing.ad` deployment, for web users (see "The code you run") |
 
 ## Keys stay on your device
@@ -72,16 +72,23 @@ can't show faithfully is refused.
 - **Not protected:** previews and balances come from MAXXING's read-only RPC relay. A wrong answer there could show a wrong preview,
   but can't sign anything; the request itself is always decoded on your device.
 
-## One-tap trading has limits
+## Trades on maxxing.ad sign with no screen, within limits
 
-One-tap trading lets maxxing.ad's trades be signed without a prompt. It is off by default, can be turned on only from the wallet's
-own screen with your password, and only for maxxing.ad, never for other sites.
+Buys, sells and launches on maxxing.ad sign straight away, with no wallet screen. The wallet itself decides what counts as a trade;
+the website can't. Everything else asks: sends, withdrawals, sign-ins, unknown signatures, every other site, revealing the phrase
+and exporting keys.
 
-- **Limited in time:** you choose 1 hour, 24 hours or 7 days, never longer. After that every request asks again.
-- **Limited in money:** a daily limit in dollar coins (USDC, USDT, USDG): $500 unless you pick $100, $2,000 or $10,000. A request
-  that would pass the limit in any 24 hours, or that allows an unlimited amount, asks you as usual.
-- **Not protected:** while one-tap is on, maxxing.ad's code can sign within those limits without asking. If maxxing.ad itself were
-  compromised during that time, it could trade within those limits. Turn one-tap off with one tap when you don't need it.
+- **Only recognized trades:** an order for MAXXING's router contract on that chain, signed for your own address, or a gas-free
+  batch that only approves a limited amount to Relay's contracts, calls Relay, and pays the network fee to MAXXING's fee wallet.
+  The wallet reads these contract addresses and the daily limit from MAXXING's API itself, never from the page. If it can't read
+  them, every trade asks.
+- **Limited in money:** a daily limit in dollar coins (USDC, USDT, USDG) set by MAXXING, $1,000 unless MAXXING changes it. A trade
+  that would pass the limit in any 24 hours, or that allows an unlimited amount, asks you as usual. Tokens you sell are not counted
+  in dollars.
+- **Your choice:** turn on "Ask me before every trade" in the wallet's own settings, and every trade shows the screen first.
+  Nothing maxxing.ad sends can change that setting.
+- **Not protected:** maxxing.ad's code can start trades within those limits without asking. If maxxing.ad itself were compromised,
+  it could trade within those limits, but only through MAXXING's router and Relay, never by sending your money elsewhere.
 
 ## App permissions ("session keys") have limits
 

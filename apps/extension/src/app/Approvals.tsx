@@ -9,7 +9,7 @@ import { approvals, readApprovals, revokeCall, type LiveApproval } from "../lib/
 import { shownNetworks } from "../lib/balances";
 import type { Network } from "../lib/chains";
 import { draftEvmCall, draftSolRevoke, maxFeeOf, sendEvm, sendSolCall, type EvmDraft, type SolCallDraft } from "../lib/send";
-import { checkedRevoke, groupByRisk, reasonsText, riskTitle, scanApprovals, type ScannedApproval } from "../lib/safety";
+import { checkedRevoke, coverageOf, groupByRisk, reasonsText, riskTitle, settledScan, type Coverage, type ScannedApproval } from "../lib/safety";
 import { price } from "../lib/market";
 import { settings as settingsStore, type Settings } from "../lib/store";
 
@@ -39,7 +39,8 @@ function scannedAmount(a: ScannedApproval): string {
 export function ApprovalsView({ account, onBack, toast }: { account: { evm: string; solana: string }; onBack: () => void; toast: (t: string) => void }) {
   const [prefs, setPrefs] = useState<Settings | null>(null);
   const [live, setLive] = useState<LiveApproval[] | null>(null);
-  const [scanned, setScanned] = useState<{ items: Scanned[]; answered: Set<string>; failed: string[] } | null>(null);
+  // What the scanner gave: the approvals, and each network it was asked about with what it could read there (lib/safety.ts coverageOf).
+  const [scanned, setScanned] = useState<{ items: Scanned[]; answered: Set<string>; networks: { network: Network; coverage: Coverage }[] } | null>(null);
   const [picking, setPicking] = useState(false);
   const [revoking, setRevoking] = useState<Revoking | null>(null);
   const [busy, setBusy] = useState("");
@@ -53,16 +54,19 @@ export function ApprovalsView({ account, onBack, toast }: { account: { evm: stri
     const asking = shown.filter(n => !n.custom);
     const [mine, scans] = await Promise.all([
       readApprovals(account.evm, (await approvals.all()).filter(r => ids.has(r.networkId)), evm),
-      Promise.all(asking.map(async network => ({ network, scan: await scanApprovals(network.networkId, network.family === "SOLANA" ? account.solana : account.evm, fresh) }))),
+      // A network still being scanned when the API answered is asked once more (settledScan), then shown as it is.
+      Promise.all(asking.map(async network => ({ network, scan: await settledScan(network.networkId, network.family === "SOLANA" ? account.solana : account.evm, fresh) }))),
     ]);
-    const items: Scanned[] = [], answered = new Set<string>(), failed: string[] = [];
+    const items: Scanned[] = [], answered = new Set<string>(), networks: { network: Network; coverage: Coverage }[] = [];
     for (const { network, scan } of scans) {
       if (scan === "off") continue;
-      if (!scan) { failed.push(network.name); continue; }
+      const coverage = coverageOf(scan);
+      networks.push({ network, coverage });
+      if (coverage === "unchecked") continue;
       answered.add(network.networkId);
-      for (const item of scan.items) items.push({ ...item, network });
+      for (const item of scan!.items) items.push({ ...item, network });
     }
-    setScanned({ items, answered, failed });
+    setScanned({ items, answered, networks });
     setLive(mine);
   }, [account.evm, account.solana]);
   useEffect(() => { void load(); }, [load]);
@@ -135,18 +139,24 @@ export function ApprovalsView({ account, onBack, toast }: { account: { evm: stri
   const groups = new Map<string, LiveApproval[]>();
   for (const a of mine) groups.set(a.networkId, [...(groups.get(a.networkId) ?? []), a]);
   const loading = !live || !scanned;
-  const scannerOn = !!scanned && (scanned.answered.size > 0 || scanned.failed.length > 0);
+  const scannerOn = !!scanned && scanned.networks.length > 0;
   // What this wallet gave itself on the networks the scanner could not read: listed below, or there is none to list.
   const mineUnscanned = mine.filter(a => !scanned?.answered.has(a.networkId)).length;
   const mineScanned = mine.length - mineUnscanned;
-  const partial = !!scanned && scanned.failed.length > 0;
+  const namesWith = (coverage: Coverage) => (scanned?.networks ?? []).filter(n => n.coverage === coverage).map(n => n.network.name);
+  const recent = namesWith("recent"), unchecked = namesWith("unchecked");
+  // The scanner is on but no network could be read: no "nothing found" here, since nothing was looked at.
+  const noneChecked = scannerOn && scanned!.answered.size === 0;
   return <div className="popup"><div className="backdrop" />
     <PageHead title="Approvals" onBack={onBack} right={prefs && <NetworkButton selected={prefs.network} onOpen={() => setPicking(true)} />} />
     <div className="scroll" data-testid="approvals">
       <p className="receive-note" style={{ margin: "0 4px 10px" }}>Who may spend your tokens, still open on chain. Take back any you don't use.</p>
       {loading ? <Busy text="Reading approvals from the networks…" /> : <>
         {scannerOn && <section data-testid="approval-scan">
-          {scanned!.items.length === 0 && mineScanned === 0 && scanned!.answered.size > 0 &&<div className="card empty"><ShieldCheck size={22} style={{ display: "block", margin: "0 auto 8px", color: "var(--muted)" }} />{partial ? "No open approvals found on the networks that answered." : "No open approvals found."} When you let an app spend a token, it shows here and you can take it back.</div>}
+          {noneChecked && <div className="card empty" role="status" data-testid="approvals-unchecked"><AlertTriangle size={22} style={{ display: "block", margin: "0 auto 8px", color: "var(--muted)" }} />
+            Couldn't check any network right now, so approvals given from other apps or wallets can't be listed yet.
+            <button type="button" className="btn secondary" style={{ display: "block", margin: "10px auto 0" }} onClick={() => void load()}>Try again</button></div>}
+          {scanned!.items.length === 0 && mineScanned === 0 && !noneChecked && <div className="card empty" data-testid="approvals-empty"><ShieldCheck size={22} style={{ display: "block", margin: "0 auto 8px", color: "var(--muted)" }} />{recent.length || unchecked.length ? "No open approvals found on the networks checked." : "No open approvals found."} When you let an app spend a token, it shows here and you can take it back.</div>}
           {groupByRisk(scanned!.items).map(group => <div key={group.risk} className="risk-group" data-risk={group.risk}>
             <div className={`day-head ${group.risk.toLowerCase()}`}>{riskTitle(group.risk)}</div>
             <div className="card rows">{group.items.map(a => {
@@ -160,7 +170,11 @@ export function ApprovalsView({ account, onBack, toast }: { account: { evm: stri
               </div>;
             })}</div>
           </div>)}
-          {scanned!.failed.length > 0 && <p className="receive-note" style={{ margin: "8px 4px 0" }}>The scanner couldn't read {scanned!.failed.join(", ")} right now. {mineUnscanned > 0 ? "Approvals this wallet gave there are listed below." : "This wallet has given none there itself; approvals given from elsewhere show once it answers."}</p>}
+          {!noneChecked && (recent.length > 0 || unchecked.length > 0) && <div className="receive-note" style={{ margin: "8px 4px 0" }} data-testid="approval-coverage">
+            {recent.length > 0 && <p data-coverage="recent" style={{ margin: 0 }}>Recent activity only on {recent.join(", ")}: older approvals there may be missing.</p>}
+            {unchecked.length > 0 && <p data-coverage="unchecked" style={{ margin: recent.length ? "4px 0 0" : 0 }}>Couldn't check {unchecked.join(", ")} right now. {mineUnscanned > 0 ? "Approvals this wallet gave there are listed below." : "This wallet has given none there itself; approvals given from elsewhere show once it can be checked."}</p>}
+          </div>}
+          {noneChecked && mineUnscanned > 0 && <p className="receive-note" style={{ margin: "8px 4px 0" }}>Approvals this wallet gave itself are listed below.</p>}
         </section>}
         {mine.length > 0 && <>
           {scannerOn && <div className="day-head" style={{ marginTop: 16 }}>Given from this wallet</div>}

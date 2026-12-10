@@ -4,7 +4,8 @@ import { strict as assert } from "node:assert";
 import { encodeFunctionData, parseAbi } from "viem";
 import bs58 from "bs58";
 
-const { safetyView, safetyAllows, warningTone, groupByRisk, riskTitle, reasonText, reasonsText, checkedRevoke, presign, scanApprovals, TOKEN_PROGRAMS } = await import("../src/lib/safety");
+const { safetyView, safetyAllows, warningTone, groupByRisk, riskTitle, reasonText, reasonsText, checkedRevoke, presign, scanApprovals, settledScan, coverageOf, retryWait, TOKEN_PROGRAMS } = await import("../src/lib/safety");
+type Scan = import("../src/lib/safety").Scan;
 const { solRevokeTransaction } = await import("../src/lib/send");
 const { parseSolanaTransaction } = await import("@maxxing/wallet-core/solana-tx");
 const { PERMIT2 } = await import("@maxxing/wallet-core/chains");
@@ -67,6 +68,41 @@ test("the before-sign check gives up quickly and never throws; it asks as the wa
     globalThis.fetch = (async () => new Response("{}", { status: 500 })) as typeof fetch;
     assert.equal(await scanApprovals("eip155:8453", SPENDER), null);
   } finally { globalThis.fetch = original; }
+});
+
+test("a pending scan is asked once more after the API's wait, never a third time; each network's state is honest", async () => {
+  const scan = (over: Partial<Scan>): Scan => ({ chainId: "eip155:8453", complete: true, source: "ETHERSCAN", pending: false, retryAfterMs: null, items: [], ...over });
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => new Response(JSON.stringify({ chainId: "eip155:42220", source: "NONE", complete: false, pending: true, retryAfterMs: 2500, items: [] }))) as typeof fetch;
+    assert.deepEqual(await scanApprovals("eip155:42220", SPENDER), { chainId: "eip155:42220", complete: false, source: "NONE", pending: true, retryAfterMs: 2500, items: [] });
+  } finally { globalThis.fetch = original; }
+
+  const asked: boolean[] = [], waited: number[] = [];
+  const answers = [scan({ pending: true, complete: false, source: "NONE", retryAfterMs: 2500 }), scan({})];
+  const settled = await settledScan("eip155:8453", SPENDER, true, async (_c, _w, fresh) => { asked.push(fresh === true); return answers.shift()!; }, async ms => { waited.push(ms); });
+  assert.equal(coverageOf(settled as Scan), "checked");
+  assert.deepEqual(asked, [true, false], "asked twice; the second ask reads the scan the first one started");
+  assert.deepEqual(waited, [2500]);
+  // Still pending the second time: shown as it is, no third ask.
+  let count = 0;
+  const still = await settledScan("eip155:8453", SPENDER, false, async () => { count += 1; return scan({ pending: true, complete: false, source: "NONE" }); }, async () => {});
+  assert.equal(count, 2);
+  assert.equal(coverageOf(still as Scan), "unchecked");
+  // A failed second ask keeps the first answer; "off" and a finished scan are never asked again.
+  assert.equal(coverageOf(await settledScan("x", SPENDER, false, (() => { let n = 0; return async () => n++ ? null : scan({ pending: true, complete: false, source: "BLOCKSCOUT" }); })(), async () => {}) as Scan), "recent");
+  let offAsks = 0;
+  assert.equal(await settledScan("x", SPENDER, false, async () => { offAsks += 1; return "off"; }, async () => {}), "off");
+  assert.equal(offAsks, 1);
+  assert.equal(retryWait({ retryAfterMs: null }), 3000);
+  assert.equal(retryWait({ retryAfterMs: 60_000 }), 6000, "never waits long");
+  assert.equal(retryWait({ retryAfterMs: 0 }), 1000);
+
+  assert.equal(coverageOf(null), "unchecked", "the API couldn't be reached");
+  assert.equal(coverageOf(scan({ source: "NONE", complete: false })), "unchecked", "nothing read: no 'none found'");
+  assert.equal(coverageOf(scan({ source: "RPC_RECENT", complete: false })), "recent");
+  assert.equal(coverageOf(scan({ source: "BLOCKSCOUT", complete: true })), "checked");
+  assert.equal(coverageOf(scan({ source: "BLOCKSCOUT", complete: true, pending: true })), "recent", "a last known list while a scan runs");
 });
 
 test("approvals group by risk, worst first, with reasons in words", () => {

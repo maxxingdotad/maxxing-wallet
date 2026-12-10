@@ -176,11 +176,54 @@ async function demoCoinPrices() {
     return Object.fromEntries(Object.entries(ids).map(([symbol, id]) => [symbol, Number(items.find(i => String(i.id).toLowerCase() === id.toLowerCase())?.priceUsd) || null]));
   } catch { return {}; }
 }
+/** Requests a page's session pauses (Fetch.enable replaces its list on every call, so each caller adds to the session's own). */
+const pausedPatterns = new Map();
+const pauseRequests = (sessionId, patterns) => {
+  pausedPatterns.set(sessionId, [...(pausedPatterns.get(sessionId) ?? []), ...patterns]);
+  return send("Fetch.enable", { patterns: pausedPatterns.get(sessionId) }, sessionId);
+};
+const fulfillJson = (sessionId, requestId, value) => send("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [{ name: "content-type", value: "application/json" }, { name: "access-control-allow-origin", value: "*" }], body: Buffer.from(JSON.stringify(value)).toString("base64") }, sessionId);
+const APPROVALS_URL = "https://api.maxxing.ad/v1/wallet/*/approvals*";
+
+/**
+ * The approval scanner's answers, made here so the Approvals screen is checked in each state it can be in, whatever the live API's
+ * timing (a live scan can be slow, partial or unread on any network). `approvalStub.mode`:
+ *   "clean":   every network read in full; the first network asked answers `pending` first, then in full when asked again.
+ *   "partial": the first network asked has only recent activity (RPC_RECENT), the second couldn't be read (NONE), the rest in full.
+ *   "none":    no network could be read.
+ * `approvalStub.asked` counts the asks per network.
+ */
+const approvalStub = { mode: "clean", asked: new Map(), order: [] };
+async function stubApprovals(sessionId) {
+  await pauseRequests(sessionId, [{ urlPattern: APPROVALS_URL }]);
+  listeners.push(message => {
+    if (message.method !== "Fetch.requestPaused" || message.sessionId !== sessionId || !message.params.request.url.includes("/approvals")) return;
+    const [chainId, wallet] = message.params.request.url.split("/v1/wallet/")[1].split("/").map(decodeURIComponent);
+    if (!approvalStub.asked.has(chainId)) approvalStub.order.push(chainId);
+    const times = (approvalStub.asked.get(chainId) ?? 0) + 1;
+    approvalStub.asked.set(chainId, times);
+    const position = approvalStub.order.indexOf(chainId);
+    const full = { chainId, wallet, source: chainId.startsWith("solana:") ? "SOLANA_RPC" : "ETHERSCAN", complete: true, items: [], scannedAt: new Date().toISOString() };
+    const none = { ...full, source: "NONE", complete: false };
+    const answer = approvalStub.mode === "none" ? none
+      : approvalStub.mode === "partial" ? (position === 0 ? { ...full, source: "RPC_RECENT", complete: false } : position === 1 ? none : full)
+      : position === 0 && times === 1 ? { ...none, pending: true, retryAfterMs: 1000 } : full;
+    void fulfillJson(sessionId, message.params.requestId, answer);
+  });
+}
+/** Opens Settings → Token approvals with the stub in `mode`, and waits until the screen has read every network. */
+async function openApprovals(popup, mode) {
+  approvalStub.mode = mode; approvalStub.asked.clear(); approvalStub.order = [];
+  await popup.evaluate(`[...document.querySelectorAll("button.row")].find(b => b.textContent.includes("Token approvals")).click()`);
+  await popup.waitFor(`!!document.querySelector('[data-testid="approvals"]') && !document.body.innerText.includes("Reading approvals")`, 60000);
+}
+
 async function demoBalances(sessionId) {
   const coinPrice = await demoCoinPrices();
-  await send("Fetch.enable", { patterns: [{ urlPattern: "https://api.maxxing.ad/v1/public/wallets/*/balances*" }, { urlPattern: "https://api.maxxing.ad/v1/config*" }, ...BASE_RPCS.map(urlPattern => ({ urlPattern, requestStage: "Request" }))] }, sessionId);
+  await pauseRequests(sessionId, [{ urlPattern: "https://api.maxxing.ad/v1/public/wallets/*/balances*" }, { urlPattern: "https://api.maxxing.ad/v1/config*" }, ...BASE_RPCS.map(urlPattern => ({ urlPattern, requestStage: "Request" }))]);
   listeners.push(message => {
     if (message.method !== "Fetch.requestPaused" || message.sessionId !== sessionId) return;
+    if (message.params.request.url.includes("/approvals")) return; // stubApprovals answers these
     // The swap fee as admin would set it (0.85% to a sample address), for the swap review screenshot; Relay's quote is real.
     if (message.params.request.url.startsWith("https://api.maxxing.ad/v1/config")) {
       const values = { "extension.swapFee.enabled": true, "extension.swapFee.percent": 0.85, "extension.swapFee.recipient": "0x9999999999999999999999999999999999999999" };
@@ -655,10 +698,34 @@ try {
   check("the connected site is listed with its network (kept per site) and a disconnect button", siteRow.host && siteRow.network === "1" && siteRow.disconnect, JSON.stringify(siteRow));
   await popup.evaluate(`document.querySelector('[aria-label="Back"]').click()`);
   await popup.waitFor(`document.body.innerText.includes("Token approvals")`);
-  await popup.evaluate(`[...document.querySelectorAll("button.row")].find(b => b.textContent.includes("Token approvals")).click()`);
-  await popup.waitFor(`!!document.querySelector('[data-testid="approvals"]') && !document.body.innerText.includes("Reading approvals")`, 60000);
+  // Approvals, in each state the scanner can leave it (the API's answers are made here: approvalStub).
+  await stubApprovals(popup.sessionId);
+  await openApprovals(popup, "clean");
   await popup.shot("15c-approvals");
-  check("Approvals lists what's still open (none yet for a new wallet)", await popup.evaluate(`document.body.innerText.includes("No open approvals")`));
+  const pendingChain = approvalStub.order[0];
+  const clean = await popup.evaluate(`({ empty: document.querySelector('[data-testid="approvals-empty"]')?.innerText ?? "", coverage: !!document.querySelector('[data-testid="approval-coverage"]'), unchecked: !!document.querySelector('[data-testid="approvals-unchecked"]') })`);
+  check("Approvals: a network still being scanned is asked once more, then every network is checked: none open for a new wallet",
+    approvalStub.asked.get(pendingChain) === 2 && [...approvalStub.asked].every(([id, n]) => n === (id === pendingChain ? 2 : 1)) && clean.empty.startsWith("No open approvals found.") && !clean.coverage && !clean.unchecked,
+    `${JSON.stringify([...approvalStub.asked])} ${JSON.stringify(clean)}`);
+  await popup.evaluate(`document.querySelector('[aria-label="Back"]').click()`);
+  await popup.waitFor(`document.body.innerText.includes("Token approvals")`);
+  await openApprovals(popup, "partial");
+  await popup.shot("15c2-approvals-partial");
+  const partial = await popup.evaluate(`({ empty: document.querySelector('[data-testid="approvals-empty"]')?.innerText ?? "", recent: document.querySelector('[data-coverage="recent"]')?.innerText ?? "", unchecked: document.querySelector('[data-coverage="unchecked"]')?.innerText ?? "" })`);
+  const several = approvalStub.order.length > 1;
+  check("Approvals: each network's state is said (recent activity only, couldn't check), and \"none found\" speaks only of the networks checked",
+    partial.empty.startsWith("No open approvals found on the networks checked") && partial.recent.startsWith("Recent activity only on") && (several ? partial.unchecked.startsWith("Couldn't check") : true), JSON.stringify(partial));
+  await popup.evaluate(`document.querySelector('[aria-label="Back"]').click()`);
+  await popup.waitFor(`document.body.innerText.includes("Token approvals")`);
+  await openApprovals(popup, "none");
+  await popup.shot("15c3-approvals-unchecked");
+  const none = await popup.evaluate(`({ unchecked: document.querySelector('[data-testid="approvals-unchecked"]')?.innerText ?? "", empty: !!document.querySelector('[data-testid="approvals-empty"]'), saysNone: document.body.innerText.includes("No open approvals") })`);
+  check("Approvals: when no network could be checked, it says so with Try again, never \"No open approvals\"",
+    none.unchecked.includes("Couldn't check any network") && none.unchecked.includes("Try again") && !none.empty && !none.saysNone, JSON.stringify(none));
+  approvalStub.mode = "clean"; approvalStub.asked.clear(); approvalStub.order = [];
+  await popup.evaluate(`[...document.querySelectorAll('[data-testid="approvals-unchecked"] button')].find(b => b.textContent.includes("Try again")).click()`);
+  await popup.waitFor(`!!document.querySelector('[data-testid="approvals-empty"]')`, 30000);
+  check("Approvals: Try again reads every network again", approvalStub.asked.size > 0 && await popup.evaluate(`!document.querySelector('[data-testid="approvals-unchecked"]')`));
   await popup.evaluate(`document.querySelector('[aria-label="Back"]').click()`);
   await popup.waitFor(`document.body.innerText.includes("Export private keys")`);
   // About: version, support, public source and the security policy. Then hide balances: Home shows dots.

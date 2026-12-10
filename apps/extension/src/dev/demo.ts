@@ -1,14 +1,15 @@
 /**
  * Development only (dev.html?demo): test mode. Every account holds the same made-up sample balances, and the networks' answers
  * are faked here, so Send, Receive and Swap can be clicked through to the end without real money and without anything reaching
- * a network: a "sent" transaction gets a made-up hash and confirms at once. Prices, charts and Relay's quotes stay real.
+ * a network: a "sent" transaction gets a made-up hash and confirms at once. Prices, charts and Relay's quotes (through MAXXING's
+ * API) stay real.
  * Never part of the extension build.
  */
 import bs58 from "bs58";
 import { keccak256, parseTransaction, recoverTransactionAddress } from "viem";
 import { networks } from "../lib/chains";
 import { API_URL } from "../lib/balances";
-import { RELAY_API } from "../lib/relay";
+import { RELAY_API, RELAY_PROXY } from "../lib/relay";
 
 type Row = [networkId: string, token: string, native: boolean, symbol: string, name: string, raw: string, decimals: number, usd: string];
 const ZERO = "0x0000000000000000000000000000000000000000";
@@ -151,8 +152,10 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const items = Array.from({ length: count }, (_, i) => { const item = { time: now - i * seconds, close: String(close) }; close *= 1 + next() * swing + Math.sin(i / 9) * swing * 0.35; return item; }).reverse();
     return json({ items });
   }
-  // Relay's status for a swap "sent" here: delivered.
-  if (url.startsWith(`${RELAY_API}/intents/status`)) return json({ status: "success" });
+  // Relay through MAXXING's API (lib/relay.ts RELAY_PROXY): a swap "sent" here is delivered, and a gasless authorization signed
+  // here is taken without reaching Relay. Quotes stay real.
+  if (url.startsWith(`${RELAY_PROXY}/status`)) return json({ status: "success", txHashes: [] });
+  if (url.startsWith(`${RELAY_PROXY}/permits`)) return json({ ok: true });
   const body = typeof init?.body === "string" && init.body.includes('"jsonrpc"') ? JSON.parse(init.body) as { id: unknown; method: string; params?: unknown[] } | { id: unknown; method: string; params?: unknown[] }[] : null;
   if (body) {
     const networkId = networkOf(url);

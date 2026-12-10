@@ -5,7 +5,7 @@ import * as signing from "@maxxing/wallet-core/signing";
 import { walletState } from "./state";
 import { closeScreens, openApproval, openScreen, SCREENS } from "./ui/screens";
 import * as approvals from "@maxxing/wallet-core/approvals";
-import { isSigningMethod, resetQuietSignIn, signGaslessWithConsent, signInWithConsent, signWithConsent, type SigningMethod } from "./consent";
+import { dropHeldOrders, isSigningMethod, resetQuietSignIn, signCashOrderWithConsent, signGaslessWithConsent, signInWithConsent, signWithConsent, type SigningMethod } from "./consent";
 import { authDomainFor } from "./first-party";
 
 const AUTH_DOMAIN = authDomainFor({ VITE_AUTH_DOMAIN: import.meta.env?.VITE_AUTH_DOMAIN as string | undefined, DEV: Boolean(import.meta.env?.DEV) });
@@ -31,7 +31,7 @@ const handlers: Record<string, Handler> = {
   },
   "accounts.select": p => { closeScreens(); return vault.selectPlatformWallet(String(p?.id ?? "")); },
   "accounts.rename": p => vault.renamePlatformWallet(String(p?.id ?? ""), String(p?.label ?? "")),
-  "wallet.signOut": () => { closeScreens(); resetQuietSignIn(); return vault.signOutPlatformWallet(); },
+  "wallet.signOut": () => { closeScreens(); resetQuietSignIn(); dropHeldOrders(); return vault.signOutPlatformWallet(); },
   "wallet.cancel": () => { closeScreens(); return vault.cancelPlatformWalletOperation(); },
   // Partner apps the active wallet is connected to (through the wallet window), for MAXXING's settings.
   "apps.list": () => { const id = vault.activePlatformWalletId(); return id ? approvals.listApprovals(id) : []; },
@@ -46,6 +46,8 @@ const handlers: Record<string, Handler> = {
   "session.signIn": () => { throw new Error("WALLET_METHOD_UNSUPPORTED"); },
   // Runs only through signGaslessWithConsent: a gas-free trade's batch and its first delegation on a chain, behind one screen.
   "evm.signGaslessTrade": () => { throw new Error("WALLET_METHOD_UNSUPPORTED"); },
+  // Runs only through signCashOrderWithConsent: a launch or buy paid from Cash, its order and the limits of its payment, on one screen.
+  "evm.signCashOrder": () => { throw new Error("WALLET_METHOD_UNSUPPORTED"); },
 };
 
 let parentOrigin: string | null = null;
@@ -90,9 +92,11 @@ window.addEventListener("message", async event => {
     const result = await (request.method === "session.signIn"
       ? signInWithConsent(request.params, event.origin, app.id, AUTH_DOMAIN, view => openApproval(view, setVisible),
         { evm: message => signing.evmSignMessage({ message }), solana: bytes => signing.solanaSignBytes({ bytes }) })
+      : request.method === "evm.signCashOrder"
+      ? signCashOrderWithConsent(request.params, event.origin, app.id, view => openApproval(view, setVisible), typed => signing.evmSignTypedData(typed as never))
       : request.method === "evm.signGaslessTrade"
       ? signGaslessWithConsent(request.params, event.origin, view => openApproval(view, setVisible),
-        { typed: typed => signing.evmSignTypedData(typed as never), authorization: auth => signing.evmSignAuthorization(auth as never) })
+        { typed: typed => signing.evmSignTypedData(typed as never), authorization: auth => signing.evmSignAuthorization(auth as never) }, app.id)
       : isSigningMethod(request.method) ? withConsent(request.method, request.params, event.origin, app.id) : handler(request.params));
     reply({ ok: true, result });
   } catch (error) {
@@ -110,7 +114,7 @@ window.addEventListener("maxxing:wallet", publishState);
 let wasUnlocked = false;
 window.addEventListener("maxxing:wallet", () => {
   const open = vault.platformWalletUnlocked();
-  if (wasUnlocked && !open) resetQuietSignIn();
+  if (wasUnlocked && !open) { resetQuietSignIn(); dropHeldOrders(); }
   wasUnlocked = open;
 });
 window.addEventListener("storage", () => publishState());

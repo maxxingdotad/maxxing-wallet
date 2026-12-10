@@ -8,7 +8,8 @@ import { strict as assert } from "node:assert";
  * coins sent equal the amount, the approval and the gasless authorization are for exactly the amount), so Relay takes the fee out
  * of the amount swapped rather than adding it on top.
  *
- * Off by default (it calls Relay and Base's public RPCs). Run it with:  LIVE_RELAY=1 pnpm --filter @maxxing/extension exec tsx --test tests/relay-live.test.ts
+ * Off by default (it quotes through MAXXING's API, which must have the /v1/wallet-apps/relay routes deployed, and calls Base's
+ * public RPCs). Run it with:  LIVE_RELAY=1 pnpm --filter @maxxing/extension exec tsx --test tests/relay-live.test.ts
  * It never runs in CI.
  */
 const LIVE = process.env.LIVE_RELAY === "1" && !process.env.CI;

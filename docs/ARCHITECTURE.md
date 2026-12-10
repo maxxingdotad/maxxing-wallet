@@ -81,7 +81,7 @@ The private key never leaves the wallet window. If the user declines, the SDK re
 | The request comes from one of the app's registered websites (only localhost while the app is in test mode; once live, only its verified websites) | [`apps/wallet/src/registry.ts`](../apps/wallet/src/registry.ts) |
 | Which site counts as maxxing.ad | [`apps/wallet/src/first-party.ts`](../apps/wallet/src/first-party.ts), published per build at `/first-party-apps.json` |
 | The approval screen shows the request faithfully, or refuses it | [`packages/core/src/review.ts`](../packages/core/src/review.ts) |
-| Every signature is approved first, unless one-tap trading is on | [`apps/wallet/src/consent.ts`](../apps/wallet/src/consent.ts), [`packages/core/src/approvals.ts`](../packages/core/src/approvals.ts) |
+| Every signature is approved first, except recognized trades on maxxing.ad within the daily limit | [`apps/wallet/src/consent.ts`](../apps/wallet/src/consent.ts), [`packages/core/src/trade-autosign.ts`](../packages/core/src/trade-autosign.ts) |
 | A sign-in message names the site asking and the account signing | [`packages/core/src/sign-in.ts`](../packages/core/src/sign-in.ts) |
 | A Solana transaction can't be signed as a plain message | [`packages/core/src/solana-tx.ts`](../packages/core/src/solana-tx.ts) |
 | EIP-7702 delegation goes to one fixed contract only | [`packages/core/src/signing.ts`](../packages/core/src/signing.ts) |

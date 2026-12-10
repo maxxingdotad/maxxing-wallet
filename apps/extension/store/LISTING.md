@@ -22,6 +22,11 @@ device, encrypted with your password. MAXXING never has them.
   network fee with" it: you sign a one-time authorization for exactly that amount, and the fee comes out of the swap, no ETH needed.
 - Every request a site makes is shown in plain words before you sign: what it spends, what it allows, and on which network.
   Unlimited token approvals and look-alike messages are called out.
+- A safety check before you sign: transactions from sites and swaps are checked by MAXXING for what they let someone spend and
+  the risk of the token they trade. Serious warnings need an "I understand" tick before you can confirm.
+- Token approvals: see every approval still open on each network, from any app, ranked by risk with the reason in words, and
+  take any of them back. Each network says whether it was checked in full, for recent activity only, or couldn't be checked.
+- Profit and loss on your total balance and on each token, when MAXXING has your trades.
 - Sites connect only when you say so, and only to the account you chose. A site connected with one account can't sign with another.
 - Known scam sites are blocked using a public phishing blocklist. Sites whose names read as MAXXING but aren't maxxing.ad get a warning.
 - One password opens every wallet and account on the device. The wallet locks itself after the time you pick, and when the
@@ -58,8 +63,10 @@ connects ask for signatures, which the user approves or declines one by one.
 
 ## Data use disclosures (Chrome "Privacy practices")
 
-- **Collected and sent off the device:** wallet addresses (public). Sent to the MAXXING API (balances, prices), Relay (swap and
-  bridge quotes), and the networks' public RPC endpoints (balances, sending signed transactions).
+- **Collected and sent off the device:** wallet addresses (public). Sent to the MAXXING API (balances, prices, profit and loss,
+  token approvals), Relay (swap and bridge quotes), and the networks' public RPC endpoints (balances, sending signed transactions).
+- **Sent for the safety check, without the account:** a transaction's network, the contract it calls and its call data, and the
+  token a swap buys, to the MAXXING API before the user confirms. No address, key or password is sent with it.
 - **Never collected or sent:** the recovery phrase, private keys, the password, browsing history, page content, personal
   communications, location, health or financial information other than public addresses and the swaps the user asks for.
 - **Downloads that send nothing about the user:** a public phishing blocklist and the Public Suffix List, twice a day.

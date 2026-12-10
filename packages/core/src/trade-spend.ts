@@ -1,9 +1,9 @@
 /**
- * What a request sends out of the wallet in dollar coins, for one-tap trading's daily limit (approvals.ts). The wallet values only
+ * What a request sends out of the wallet in dollar coins, for the daily cap on trades signed with no screen (approvals.ts). The wallet values only
  * what it can value exactly and offline: USDC, USDT and USDG at one dollar each, whether sent (transfer) or allowed to be spent
  * (approve, Permit2, a permit signature). That is what MAXXING trades spend; gas-free trades (EIP-7702 batches) are read call by call.
  *
- * `unbounded` means no amount could be put on it, an unlimited allowance of a dollar coin, and one-tap then asks. The network's coin
+ * `unbounded` means no amount could be put on it, an unlimited allowance of a dollar coin, and the trade then shows the screen. The network's coin
  * and other tokens are not counted (most trades run in dollar coins, and gas-free batches carry no coin), nor are messages.
  */
 import { decodeFunctionData, hexToBigInt, isHex, maxUint160, parseAbi, type Hex } from "viem";

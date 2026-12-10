@@ -21,16 +21,22 @@ const RELAY_BASE = JSON.parse(readFileSync(new URL("./fixtures/relay-chain-base.
 let leftoverAllowance = 0n, approveEstimateFails = false, allowanceDown = false;
 let supportMode: "normal" | "down" | "auth-header" | "eip3009" = "normal";
 let quoteDetails: () => { recipient?: string; currency?: Record<string, unknown> } = () => ({});
-let quoteSteps: () => unknown[] = () => [{ id: "deposit", action: "Confirm swap", kind: "transaction", requestId: "0xreq", items: [{ status: "incomplete", data: { from: user, to: RELAY_ROUTER, data: "0x", value: "1000", chainId: 8453, gas: "90000", maxFeePerGas: "999999999999999" } }] }];
+// Relay quote v3: flat steps, each with its own data, and the order id at the top.
+let quoteSteps: () => unknown[] = () => [{ id: "deposit", action: "Confirm swap", kind: "transaction", status: "incomplete", data: { from: user, to: RELAY_ROUTER, data: "0x", value: "1000", chainId: 8453, gas: "90000", maxFeePerGas: "999999999999999" } }];
+const PROXY = "https://api.maxxing.ad/v1/wallet-apps/relay";
 globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   const url = String(input), body = typeof init?.body === "string" ? init.body : "";
   sent.push({ url, headers: JSON.stringify(init?.headers ?? {}), body });
-  if (url.includes("api.maxxing.ad")) return new Response(JSON.stringify({ error: "API_KEY_INVALID" }), { status: 401 });
+  // Quotes, status and gasless authorizations go through MAXXING's API, which holds the Relay key and passes Relay's answer back.
+  if (url.startsWith(`${PROXY}/permits`)) return new Response(JSON.stringify({ ok: true }));
+  if (url.startsWith(`${PROXY}/status`)) return new Response(JSON.stringify({ status: "success", txHashes: [] }));
+  if (url.includes("api.maxxing.ad") && !url.startsWith(`${PROXY}/quote`)) return new Response(JSON.stringify({ error: "API_KEY_INVALID" }), { status: 401 });
   // Relay's real Base entry (recorded): routers, multicallers, receivers, approval proxies, the depository and its solvers.
   if (url.includes("api.relay.link/chains")) return new Response(JSON.stringify({ chains: [RELAY_BASE] }));
-  if (url.includes("api.relay.link/quote")) {
+  if (url.startsWith(`${PROXY}/quote`)) {
     const asked = JSON.parse(body);
     return new Response(JSON.stringify({
+      requestId: `0x${"12".repeat(32)}`,
       steps: quoteSteps(),
       details: {
         recipient: asked.recipient, ...quoteDetails(),
@@ -38,11 +44,11 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
         currencyOut: { amountFormatted: "0.009", amountUsd: "0.009", minimumAmount: "8000", currency: { decimals: 6, chainId: asked.destinationChainId, address: asked.destinationCurrency, ...quoteDetails().currency } },
         totalImpact: { percent: "-0.1" }, timeEstimate: 4,
       },
-      fees: { gas: { amountUsd: "0.001" } },
+      fees: { execution: { usd: "-0.001", amount: "1" }, platform: { usd: "0", amount: "0" }, app: { usd: "0", amount: "0" } },
+      originGas: { amountFormatted: "0.0000001", amountUsd: "0.0003", currency: { symbol: "ETH" } },
     }));
   }
-  if (url.includes("api.relay.link/execute/")) return new Response(JSON.stringify({ message: "Success" }));
-  if (url.includes("api.relay.link")) return new Response(JSON.stringify({ status: "success" }));
+  if (url.includes("api.relay.link")) return new Response(JSON.stringify({ message: "not mocked" }), { status: 404 });
   const { method, params } = JSON.parse(body || "{}");
   // An approval that can't be estimated while a non-zero allowance stands (USDT's rule), when a test asks for it.
   if (method === "eth_estimateGas" && approveEstimateFails && String(params?.[0]?.data).startsWith("0x095ea7b3") && !String(params[0].data).endsWith("0".repeat(64)))
@@ -110,7 +116,7 @@ test("everything the extension sends is public: addresses, amounts and signed tr
 
   // Relay's transactions are checked before anything is signed.
   const swapTo = async (step: Record<string, unknown>, pay = eth) => relay.prepare(await relay.quote({ from: pay, to: usdc, amountRaw: 1000n, user: open.evm, recipient: open.evm }), open.evm, pay);
-  const step = (data: Record<string, unknown>) => { quoteSteps = () => [{ id: "x", action: "x", kind: "transaction", requestId: "0xreq", items: [{ status: "incomplete", data: { from: open.evm, to: RELAY_ROUTER, data: "0x", value: "0", chainId: 8453, ...data } }] }]; return {}; };
+  const step = (data: Record<string, unknown>) => { quoteSteps = () => [{ id: "x", action: "x", kind: "transaction", status: "incomplete", data: { from: open.evm, to: RELAY_ROUTER, data: "0x", value: "0", chainId: 8453, ...data } }]; return {}; };
   await assert.rejects(swapTo(step({ to: "0x9999999999999999999999999999999999999999" })), /isn't one of Relay's pinned contracts/);
   await assert.rejects(swapTo(step({ from: "0x9999999999999999999999999999999999999999" })), /isn't from your address/);
   await assert.rejects(swapTo(step({ chainId: 1 })), /another network/);
@@ -122,22 +128,26 @@ test("everything the extension sends is public: addresses, amounts and signed tr
   // Gasless: one authorization for exactly the amount, to a Relay contract, short-lived; signed and handed to Relay's execute endpoint.
   const now = Math.floor(Date.now() / 1000);
   const authorization = (value: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => {
-    quoteSteps = () => [{ id: "authorize1", action: "Sign authorization", kind: "signature", items: [{ status: "incomplete", data: {
+    quoteSteps = () => [{ id: "authorize", action: "Sign authorization", kind: "signature", status: "incomplete", data: {
       sign: { signatureKind: "eip712", primaryType: "ReceiveWithAuthorization", domain: { name: "USD Coin", version: "2", chainId: 8453, verifyingContract: usdc.address.toLowerCase() },
         types: { ReceiveWithAuthorization: [{ name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" }, { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" }] },
         value: { from: open.evm, to: RELAY_PROXY, value: "1000", validAfter: 0, validBefore: now + 6 * 3600, nonce: `0x${"ab".repeat(32)}`, ...value } },
-      post: { endpoint: "/execute/permits", method: "POST", body: { kind: "eip3009", requestId: "0xreq", api: "swap" } }, ...extra } }] }];
+      post: { endpoint: "/execute/permits/v2", method: "POST", body: { kind: "eip3009", requestId: "0xreq", api: "swap" } }, ...extra } }];
     return relay.quote({ from: usdc, to: arbEth, amountRaw: 1000n, user: open.evm, recipient: open.evm, gasless: true }).then(q => relay.prepare(q, open.evm, usdc));
   };
   const gasless = await authorization();
   assert.equal(gasless.gasless, true);
   assert.equal(gasless.maxFee, 0n, "no network fee from the user");
   assert.match((gasless.steps[0] as { text: string }).text, /exactly 0.001 USDC/);
-  assert.ok(sent.filter(r => r.url.includes("/quote/v2")).at(-1)!.body.includes("\"usePermit\":true"), "the quote asked for the gasless route");
+  assert.ok(sent.filter(r => r.url === `${PROXY}/quote`).at(-1)!.body.includes("\"usePermit\":true"), "the quote asked for the gasless route");
   await relay.execute(gasless, () => {});
   const posted = sent.at(-1)!;
-  assert.match(posted.url, /^https:\/\/api\.relay\.link\/execute\/permits\?signature=0x[0-9a-f]{130}$/);
-  const signature = decodeURIComponent(posted.url.split("signature=")[1]!) as `0x${string}`;
+  assert.equal(posted.url, `${PROXY}/permits`, "handed to Relay through MAXXING's API (its Relay key), not straight from the extension");
+  const handed = JSON.parse(posted.body) as { endpoint: string; body: unknown; signature: `0x${string}` };
+  assert.equal(handed.endpoint, "/execute/permits/v2");
+  assert.deepEqual(handed.body, { kind: "eip3009", requestId: "0xreq", api: "swap" });
+  assert.match(handed.signature, /^0x[0-9a-f]{130}$/);
+  const signature = handed.signature;
   const typed = (gasless.steps[0] as unknown as { typedData: Record<string, unknown> }).typedData;
   assert.equal((await recoverTypedDataAddress({ ...typed, signature } as unknown as Parameters<typeof recoverTypedDataAddress>[0])).toLowerCase(), open.evm.toLowerCase(), "signed by the user, as shown");
   await assert.rejects(authorization({ value: "1001" }), /exactly the amount/);
@@ -145,6 +155,11 @@ test("everything the extension sends is public: addresses, amounts and signed tr
   await assert.rejects(authorization({ from: "0x9999999999999999999999999999999999999999" }), /your address/);
   await assert.rejects(authorization({ validBefore: now + 30 * 24 * 3600 }), /too long/);
   await assert.rejects(authorization({}, { post: { endpoint: "https://elsewhere.example/steal", method: "POST", body: {} } }), /somewhere unexpected/);
+  await assert.rejects(authorization({}, { post: { endpoint: "/execute/swap", method: "POST", body: {} } }), /somewhere unexpected/, "Relay's permits endpoint only");
+  assert.equal((await authorization({}, { post: { endpoint: "/execute/permits", method: "POST", body: {} } })).gasless, true, "the retired v1 name still reads (the API sends it to v2)");
+  // A step in Relay's old shape (an items list) isn't read: nothing is built from it.
+  quoteSteps = () => [{ id: "deposit", kind: "transaction", items: [{ status: "incomplete", data: { from: open.evm, to: RELAY_ROUTER, data: "0x", value: "1000", chainId: 8453 } }] }];
+  await assert.rejects(relay.quote({ from: eth, to: usdc, amountRaw: 1000n, user: open.evm, recipient: open.evm }).then(q => relay.prepare(q, open.evm, eth)), /step the wallet doesn't know/);
 
   // Spenders: only Relay's approval proxies and depository may be given tokens. Never a multicaller (anyone can make it call
   // transferFrom), the receiver, a router or a solver's own address, even though transactions may go to those.
@@ -182,11 +197,11 @@ test("everything the extension sends is public: addresses, amounts and signed tr
   const dai: Asset & { address: string } = { network: base, address: "0x50c5725949A6F0c72E6C4a641F24049A917DB0Cb", symbol: "DAI", decimals: 18 };
   assert.equal(await relay.gaslessAvailable(dai), false);
   assert.equal(await relay.gaslessAvailable(eth), false, "the coin itself has nothing to authorize");
-  quoteSteps = () => [{ id: "authorize1", action: "Sign authorization", kind: "signature", items: [{ status: "incomplete", data: {
+  quoteSteps = () => [{ id: "authorize", action: "Sign authorization", kind: "signature", status: "incomplete", data: {
     sign: { signatureKind: "eip712", primaryType: "ReceiveWithAuthorization", domain: { name: "Dai", version: "1", chainId: 8453, verifyingContract: dai.address.toLowerCase() },
       types: { ReceiveWithAuthorization: [{ name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" }, { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" }] },
       value: { from: open.evm, to: RELAY_PROXY, value: "1000", validAfter: 0, validBefore: now + 3600, nonce: `0x${"cd".repeat(32)}` } },
-    post: { endpoint: "/execute/permits", method: "POST", body: {} } } }] }];
+    post: { endpoint: "/execute/permits/v2", method: "POST", body: {} } } }];
   await assert.rejects(relay.quote({ from: dai, to: arbEth, amountRaw: 1000n, user: open.evm, recipient: open.evm, gasless: true }).then(q => relay.prepare(q, open.evm, dai)), /can't pay the network fee from the swap/);
   // (d) Coins sent along: exactly the swap's amount when paying with the coin; none when paying with a token.
   await assert.rejects(swapTo(step({ to: depository, value: "999" })), /different amount/);
@@ -204,17 +219,17 @@ test("everything the extension sends is public: addresses, amounts and signed tr
   await assert.rejects(swapTo(step({ to: depository, value: "1" }), usdc), /sends coins as well/, "a token route's deposit sends no coin");
 
   // (5) Gasless only across networks, enforced when preparing too (not only by the swap screen).
-  quoteSteps = () => [{ id: "authorize1", action: "Sign authorization", kind: "signature", items: [{ status: "incomplete", data: {
+  quoteSteps = () => [{ id: "authorize", action: "Sign authorization", kind: "signature", status: "incomplete", data: {
     sign: { signatureKind: "eip712", primaryType: "ReceiveWithAuthorization", domain: { name: "USD Coin", version: "2", chainId: 8453, verifyingContract: usdc.address.toLowerCase() },
       types: { ReceiveWithAuthorization: [{ name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" }, { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" }] },
       value: { from: open.evm, to: RELAY_PROXY, value: "1000", validAfter: 0, validBefore: now + 3600, nonce: `0x${"ef".repeat(32)}` } },
-    post: { endpoint: "/execute/permits", method: "POST", body: {} } } }] }];
+    post: { endpoint: "/execute/permits/v2", method: "POST", body: {} } } }];
   await assert.rejects(relay.quote({ from: usdc, to: eth, amountRaw: 1000n, user: open.evm, recipient: open.evm, gasless: true }).then(q => relay.prepare(q, open.evm, usdc)), /between networks only/);
 
   // (6, D, E) Approvals: an approve step then the deposit, the way Relay sends a token route.
   const route = (approveData: string) => { quoteSteps = () => [
-    { id: "approve", action: "Approve", kind: "transaction", items: [{ status: "incomplete", data: { from: open.evm, to: usdc.address, data: approveData, value: "0", chainId: 8453 } }] },
-    { id: "deposit", action: "Deposit", kind: "transaction", items: [{ status: "incomplete", data: { from: open.evm, to: depository, data: "0x", value: "0", chainId: 8453 } }] },
+    { id: "approve", action: "Approve", kind: "transaction", status: "incomplete", data: { from: open.evm, to: usdc.address, data: approveData, value: "0", chainId: 8453 } },
+    { id: "deposit", action: "Deposit", kind: "transaction", status: "incomplete", data: { from: open.evm, to: depository, data: "0x", value: "0", chainId: 8453 } },
   ]; return {}; };
   const swapWith = async (approveData: string) => { route(approveData); return swapTo({}, usdc); };
   const txOf = (s: unknown) => (s as { transaction: { data: string; nonce: number; gas: bigint } }).transaction;
@@ -287,7 +302,11 @@ test("everything the extension sends is public: addresses, amounts and signed tr
   await assert.rejects(swapTo({}), /different token or network/);
   quoteDetails = () => ({});
 
-  assert.ok(sent.some(r => r.url.includes("api.relay.link/quote")) && sent.some(r => r.body.includes("eth_sendRawTransaction")) && sent.some(r => r.body.includes("sendTransaction")), "every path was exercised");
+  assert.ok(sent.some(r => r.url === `${PROXY}/quote`) && sent.some(r => r.body.includes("eth_sendRawTransaction")) && sent.some(r => r.body.includes("sendTransaction")), "every path was exercised");
+  // Relay's quote, status and execute endpoints are never called from the extension (they need MAXXING's key, which stays on
+  // the server); only Relay's public chain list is read directly. And no Relay key is ever sent from here.
+  assert.deepEqual([...new Set(sent.filter(r => r.url.includes("api.relay.link")).map(r => new URL(r.url).pathname))], ["/chains"]);
+  assert.ok(sent.every(r => !/x-api-key/i.test(r.headers)), "no API key header from the extension");
   for (const request of sent) for (const secret of secrets) for (const part of [request.url, request.headers, request.body])
     assert.ok(!part.includes(secret), `no phrase, key or PIN in a request to ${new URL(request.url).host}`);
   // What the background can read, and what goes to sites' tabs, is public too.
@@ -395,7 +414,7 @@ test("only reviewed files reach the network, other windows, the clipboard or the
     "src/lib/swap-fee.ts": ["fetch"],                       // the public config (the swap fee): sends nothing
     "src/lib/user-networks.ts": ["fetch"],                  // an endpoint the user added: eth_chainId and the latest block, nothing about the user
     "src/lib/lock.ts": ["sendMessage", "storage"],         // the open session in memory-only session storage; "check again" to tabs on lock
-    "src/lib/relay.ts": ["fetch"],                          // Relay quotes, status and chain list: addresses, assets, amounts
+    "src/lib/relay.ts": ["fetch"],                          // Relay quotes, status, authorizations (through MAXXING's API) and chain list: addresses, assets, amounts
     "src/lib/safety.ts": ["fetch"],                         // before-sign check (network, contract, calldata, token) and approval scan (public address)
     "src/lib/rpc.ts": ["fetch"],                            // public RPC: reads and signed transactions
     "src/lib/store.ts": ["indexedDB", "storage"],           // public records: extension IndexedDB, and session storage

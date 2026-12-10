@@ -126,6 +126,7 @@ test("only reviewed files in the wallet window reach the network, other windows 
   const REVIEWED: Record<string, string[]> = {
     "src/main.ts": ["postMessage"],                                            // answers maxxing.ad, the parent that embeds it
     "src/registry.ts": ["console", "fetch"],                                   // partner app records and usage counts: app ids only
+    "src/trade-policy.ts": ["fetch"],                                          // GET /v1/wallet/trade-policy: public contracts and cap, nothing sent
     "src/window/insight.ts": ["fetch"],                                        // balance and preview reads: address and the unsigned transaction
     "src/window/live.ts": ["fetch"],                                           // live balances' signal from the API: the address and app id only
     "src/window/login.ts": ["BroadcastChannel", "postMessage"],                // hands the sign-in ticket back to the wallet window

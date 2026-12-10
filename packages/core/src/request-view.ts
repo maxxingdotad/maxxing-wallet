@@ -25,6 +25,8 @@ export type ApprovalView = {
   actions: string[];
   rows: Row[];
   warnings: string[];
+  /** The raw fields, for anyone who wants to check them: shown folded under "Details". */
+  details?: Row[];
   /** A message to read in full. */
   text?: { text: string; raw: boolean };
 };
