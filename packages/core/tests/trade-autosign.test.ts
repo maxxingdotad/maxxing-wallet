@@ -75,3 +75,81 @@ test("a send, a transfer to anyone else, an unlimited allowance or an unknown co
   assert.equal(recognizeTrade("evm.signTypedData", order("BuyOrder", "trader"), wallet, { ...policy, enabled: false }), null);
   assert.equal(recognizeTrade("evm.signTypedData", order("BuyOrder", "trader"), wallet, null), null);
 });
+
+// ---- Every call of a gas-free batch is bound to the trade (the same rules every MAXXING wallet uses) ----------------------------
+const DEPOSIT = parseAbi([
+  "function depositErc20(address depositor, address token, uint256 amount, bytes32 id)",
+  "function depositErc20(address depositor, address token, bytes32 id)",
+]);
+const ORDER_ID = `0x${"4".repeat(64)}` as const;
+const OTHER_TOKEN = "0x7777777777777777777777777777777777777777";
+const on = (token: string, call: { to: string; value: string; data: string }) => ({ ...call, to: token });
+const pull = (amount: bigint, token = USDC) => ({ to: PROXY, value: "0", data: encodeFunctionData({ abi: RELAY, functionName: "transferAndMulticall", args: [[token as `0x${string}`], [amount], [], WALLET, WALLET, "0x"] }) });
+const deposit = (amount: bigint | null, depositor = WALLET, token = USDC) => ({
+  to: DEPOSITORY, value: "0",
+  data: amount === null
+    ? encodeFunctionData({ abi: DEPOSIT, functionName: "depositErc20", args: [depositor as `0x${string}`, token as `0x${string}`, ORDER_ID] })
+    : encodeFunctionData({ abi: DEPOSIT, functionName: "depositErc20", args: [depositor as `0x${string}`, token as `0x${string}`, amount, ORDER_ID] }),
+});
+const signs = (calls: object[]) => recognizeTrade("evm.signTypedData", batch(calls), wallet, policy);
+
+test("a correct batch is still a trade, counting what Relay pulls and the fee", () => {
+  assert.deepEqual(signs([approve(PROXY, usd("10")), pull(usd("10")), transfer(FEES, usd("0.25"))]), { spend: { cents: 1025n, unbounded: false } });
+  assert.deepEqual(signs([approve(DEPOSITORY, usd("20")), deposit(usd("20"))]), { spend: { cents: 2000n, unbounded: false } });
+  // The whole-allowance deposit takes exactly the allowance set just before it.
+  assert.deepEqual(signs([approve(DEPOSITORY, usd("7")), deposit(null)]), { spend: { cents: 700n, unbounded: false } });
+  // An allowance already in place: what Relay pulls still counts against the cap.
+  assert.deepEqual(signs([pull(usd("10"))]), { spend: { cents: 1000n, unbounded: false } });
+  // The gas charge-back to the fee wallet fits on a small trade.
+  assert.ok(signs([approve(PROXY, usd("3")), pull(usd("3")), transfer(FEES, usd("1.5"))]));
+});
+
+test("an allowance of another token, to another spender, or larger than the trade shows the screen", () => {
+  // Another token allowed beside the paid one, or a batch that pays a token that isn't a dollar coin.
+  assert.equal(signs([on(OTHER_TOKEN, approve(PROXY, usd("10"))), approve(PROXY, usd("10")), pull(usd("10"))]), null);
+  assert.equal(signs([on(OTHER_TOKEN, approve(PROXY, usd("10"))), pull(usd("10"), OTHER_TOKEN)]), null);
+  assert.equal(signs([approve(PROXY, usd("10")), pull(usd("10"), OTHER_TOKEN)]), null);
+  assert.equal(signs([approve(DEPOSITORY, usd("10")), deposit(usd("10"), WALLET, OTHER_TOKEN)]), null);
+  // A spender that isn't one of Relay's contracts on that chain (the fee wallet, anyone).
+  assert.equal(signs([approve(FEES, usd("10")), pull(usd("10"))]), null);
+  assert.equal(signs([approve(STRANGER, usd("10")), pull(usd("10"))]), null);
+  // More than the Relay calls pull, an allowance left beside a whole-allowance deposit, or one under a near-unlimited amount.
+  assert.equal(signs([approve(PROXY, usd("11")), pull(usd("10"))]), null);
+  assert.equal(signs([approve(PROXY, usd("10")), approve(PROXY, usd("10")), pull(usd("10"))]), null);
+  assert.equal(signs([approve(PROXY, usd("5")), approve(DEPOSITORY, usd("5")), deposit(null)]), null);
+  assert.equal(signs([approve(DEPOSITORY, 2n ** 160n - 1n), deposit(null)]), null);
+  // A whole-allowance deposit with no allowance set in this batch: it would take whatever allowance was there before.
+  assert.equal(signs([deposit(null)]), null);
+  // A deposit for someone else.
+  assert.equal(signs([approve(DEPOSITORY, usd("10")), deposit(usd("10"), STRANGER)]), null);
+  // Bytes after the call it claims to be.
+  const padded = approve(PROXY, usd("10"));
+  assert.equal(signs([{ ...padded, data: `${padded.data}${"00".repeat(32)}` }, pull(usd("10"))]), null);
+});
+
+test("a transfer to anyone but the fee wallet, or a fee above MAXXING's highest rate, shows the screen", () => {
+  assert.equal(signs([approve(PROXY, usd("10")), pull(usd("10")), transfer(STRANGER, usd("0.25"))]), null);
+  assert.equal(signs([approve(PROXY, usd("10")), pull(usd("10")), transfer(PROXY, usd("0.25"))]), null);
+  assert.equal(signs([approve(PROXY, usd("10")), pull(usd("10")), transfer(FEES, usd("5"))]), null);
+  assert.equal(signs([approve(PROXY, usd("100")), pull(usd("100")), transfer(FEES, usd("14"))]), null);
+  assert.ok(signs([approve(PROXY, usd("100")), pull(usd("100")), transfer(FEES, usd("12"))]));
+  // The fee in another token than the one paid.
+  assert.equal(signs([approve(PROXY, usd("10")), pull(usd("10")), on(OTHER_TOKEN, transfer(FEES, usd("0.25")))]), null);
+});
+
+test("a short permit from this wallet to MAXXING's router is a trade; any other permit shows the screen", () => {
+  const TOKEN = "0x3333333333333333333333333333333333333333", OTHER = "0x4444444444444444444444444444444444444444";
+  const now = Math.floor(Date.now() / 1000);
+  const permit = (over: Record<string, unknown> = {}, domain: Record<string, unknown> = {}) => ({
+    domain: { name: "TEST", version: "1", chainId: 8453, verifyingContract: TOKEN, ...domain }, primaryType: "Permit",
+    message: { owner: WALLET, spender: ROUTER, value: "651655187721180516635704", nonce: "0", deadline: String(now + 600), ...over },
+  });
+  const sign = (typed: unknown) => recognizeTrade("evm.signTypedData", typed, wallet, policy);
+  assert.deepEqual(sign(permit())?.spend, { cents: 0n, unbounded: false }, "selling a token moves no dollars");
+  assert.equal(sign(permit({ spender: OTHER })), null, "a permit to anyone but the router");
+  assert.equal(sign(permit({ owner: OTHER })), null, "someone else's permit");
+  assert.equal(sign(permit({}, { chainId: 1 })), null, "a chain whose router the policy doesn't list");
+  assert.equal(sign(permit({ value: (2n ** 160n).toString() })), null, "an unlimited permit");
+  assert.equal(sign(permit({ deadline: String(now + 7 * 86400) })), null, "a permit that lasts for days");
+  assert.equal(sign(permit({ deadline: String(now - 1) })), null, "an expired permit");
+});

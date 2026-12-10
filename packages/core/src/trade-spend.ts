@@ -24,12 +24,13 @@ const NONE: DollarSpend = { cents: 0n, unbounded: false };
 const add = (a: DollarSpend, b: DollarSpend): DollarSpend => ({ cents: a.cents + b.cents, unbounded: a.unbounded || b.unbounded });
 
 /** A dollar-coin amount in base units as cents, rounded up (a fraction of a cent counts as a cent). */
-function cents(amount: bigint, decimals: number): bigint {
+export function cents(amount: bigint, decimals: number): bigint {
   if (decimals <= 2) return amount * 10n ** BigInt(2 - decimals);
   const unit = 10n ** BigInt(decimals - 2);
   return (amount + unit - 1n) / unit;
 }
-const dollarToken = (chainId: number, address: string) => {
+/** A dollar coin (USDC, USDT, USDG) the wallet knows at `address` on `chainId`, with its decimals; null for any other token. */
+export const dollarToken = (chainId: number, address: string) => {
   const known = knownEvmToken(chainId, address);
   return known && DOLLAR_COINS.has(known.symbol) ? known : null;
 };

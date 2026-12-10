@@ -59,6 +59,8 @@ export type CashOrderTicket = {
   expiresAt: number;
   /** The most the whole order may take from Cash, in cents: what a trade signed with no screen counts against the daily cap. */
   spendCents: bigint;
+  /** Every fee the payment carries besides the order, by role (NETWORK for the network fee paid back), as the screen states it. */
+  fees: { role: string; recipient: string; maxRaw: bigint }[];
   /** Set once the order is signed. */
   orderSignature?: string;
 };
@@ -164,6 +166,7 @@ export function cashOrderReview(order: unknown, summaryInput: unknown, origin: s
   const cashUsd = usd(s!.cashUsd, true), cashMaxUsd = usd(s!.cashMaxUsd, false)!;
   if (cashMaxUsd <= 0 || (cashUsd !== null && cashUsd > cashMaxUsd)) fail("CASH_ORDER_SUMMARY_INVALID");
   const transfers: Allowance[] = [];
+  const fees: CashOrderTicket["fees"] = [];
   const shareRows: Row[] = [];
   let sharesRaw = 0n;
   if (s!.shares !== undefined && !Array.isArray(s!.shares)) fail("CASH_ORDER_SUMMARY_INVALID");
@@ -171,6 +174,7 @@ export function cashOrderReview(order: unknown, summaryInput: unknown, origin: s
     const recipient = String(share?.recipient ?? ""), amount = raw(share?.amountRaw);
     if (!isAddress(recipient) || amount === 0n || (s!.shares ?? []).length > 8) fail("CASH_ORDER_SUMMARY_INVALID");
     transfers.push({ recipient: getAddress(recipient), maxRaw: amount });
+    fees.push({ role: String(share.role), recipient: getAddress(recipient), maxRaw: amount });
     sharesRaw += amount;
     shareRows.push([SHARE_LABELS[String(share.role)] ?? "Fee share", `${cashText(amount, cashDecimals)} to ${getAddress(recipient)}`]);
   }
@@ -182,6 +186,7 @@ export function cashOrderReview(order: unknown, summaryInput: unknown, origin: s
     feeRecipient = getAddress(feeRecipient);
     feeMaxRaw = dollarsToRaw(feeMaxUsd, cashDecimals);
     transfers.push({ recipient: feeRecipient, maxRaw: feeMaxRaw });
+    fees.push({ role: "NETWORK", recipient: feeRecipient, maxRaw: feeMaxRaw });
   }
   if (typeof s!.upgrade !== "boolean") fail("CASH_ORDER_SUMMARY_INVALID");
   let expectedOut: bigint | null = null;
@@ -221,9 +226,37 @@ export function cashOrderReview(order: unknown, summaryInput: unknown, origin: s
   const ticket: CashOrderTicket = {
     kind, account: getAddress(wallet.evm), payChainId, cash: getAddress(s!.cash), cashMaxRaw, transfers, upgrade: s!.upgrade,
     sameChain: payChainId === orderChainId, expiresAt: Math.min(deadline, now + CASH_ORDER_TICKET_SECONDS),
-    spendCents: rawToCents(cashMaxRaw + sharesRaw + feeMaxRaw, cashDecimals),
+    spendCents: rawToCents(cashMaxRaw + sharesRaw + feeMaxRaw, cashDecimals), fees,
   };
   return { view, order, ticket };
+}
+
+/** The highest trading fee rate MAXXING's fee settings accept (10%), in basis points. */
+const MAX_SHARE_BPS = 1_000n;
+/** The most the network fee paid back in Cash may be when no screen is shown, in dollars (the server's own ceiling). */
+const QUIET_NETWORK_FEE_USD = 2;
+
+/**
+ * Whether an order's fees may be paid with no wallet screen: the site states them, so they are held to what MAXXING's own policy
+ * (read by the wallet, never from the site) allows. MAXXING's fee and the network fee go only to MAXXING's fee wallet, the network
+ * fee is at most $2, and all fee shares together are at most MAXXING's highest fee rate of the order. Any other order shows the
+ * screen, where the user sees each recipient.
+ */
+export function cashOrderFeesFit(ticket: CashOrderTicket, feeWallets: readonly string[]): boolean {
+  const ours = new Set<string>(feeWallets.filter(wallet => isAddress(wallet)).map(wallet => getAddress(wallet)));
+  const decimals = knownEvmToken(ticket.payChainId, ticket.cash)?.decimals;
+  if (decimals === undefined) return false;
+  let shares = 0n;
+  for (const fee of ticket.fees) {
+    if (fee.role === "NETWORK") {
+      if (!ours.has(fee.recipient) || fee.maxRaw > dollarsToRaw(QUIET_NETWORK_FEE_USD, decimals)) return false;
+      continue;
+    }
+    if (fee.role === "PLATFORM" && !ours.has(fee.recipient)) return false;
+    if (fee.role !== "PLATFORM" && fee.role !== "REFERRAL" && fee.role !== "FEED") return false;
+    shares += fee.maxRaw;
+  }
+  return shares * 10_000n <= (ticket.cashMaxRaw + shares) * MAX_SHARE_BPS;
 }
 
 /**

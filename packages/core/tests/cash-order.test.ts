@@ -246,3 +246,16 @@ test("MAXXING's fee and the gas payback to one wallet each use their own allowan
   assert.doesNotThrow(() => checkCashOrderBatch(ticket, batch(signature, { approve: usd("10"), fee: usd("0.03"), extra: [share(PAYBACK_WALLET, usd("0.10"))] }), null, NOW));
   assert.throws(() => checkCashOrderBatch(ticket, batch(signature, { approve: usd("10"), fee: usd("0.03"), extra: [share(PAYBACK_WALLET, usd("0.10")), share(PAYBACK_WALLET, 1n)] }), null, NOW), /CASH_ORDER_BATCH_TRANSFER/);
 });
+
+test("with no screen, the site's stated fees must go where MAXXING's policy says, within its highest rate", async () => {
+  const { cashOrderFeesFit } = await import("../src/cash-order");
+  const INVITER = "0x00000000000000000000000000000000000000a7", STRANGER = "0x00000000000000000000000000000000000000b9";
+  const fits = (over: Record<string, unknown>, feeWallets = [PAYBACK_WALLET]) => cashOrderFeesFit(cashOrderReview(order(), summary(over), ORIGIN, wallet, NOW).ticket, feeWallets);
+  assert.equal(fits({}), true, "the network fee to MAXXING's fee wallet");
+  assert.equal(fits({}, [STRANGER]), false, "a network fee to anyone else shows the screen");
+  assert.equal(fits({ networkFee: { recipient: PAYBACK_WALLET, maxUsd: 3 } }), false, "a network fee above $2 shows the screen");
+  assert.equal(fits({ shares: [{ role: "REFERRAL", recipient: INVITER, amountRaw: usd("0.05").toString() }] }), true, "a small inviter's share");
+  assert.equal(fits({ shares: [{ role: "PLATFORM", recipient: STRANGER, amountRaw: usd("0.05").toString() }] }), false, "MAXXING's fee to someone else");
+  assert.equal(fits({ shares: [{ role: "REFERRAL", recipient: STRANGER, amountRaw: usd("1").toString() }] }), false, "shares above the highest fee rate");
+  assert.equal(fits({ shares: [{ role: "GIFT", recipient: STRANGER, amountRaw: "1" }] }), false, "a share of no known kind");
+});

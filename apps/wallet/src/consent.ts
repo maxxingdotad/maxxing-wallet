@@ -12,7 +12,7 @@ import { useTradeAllowance } from "@maxxing/wallet-core/approvals";
 import { isMaxxingRouter, recognizeTrade } from "@maxxing/wallet-core/trade-autosign";
 import { checkFirstPartySignIn, isReferralPassport } from "@maxxing/wallet-core/sign-in";
 import { approvalView, USER_REJECTED, USER_REJECTED_CODE, type ApprovalView, type SigningMethod } from "@maxxing/wallet-core/request-view";
-import { cashOrderReview, checkCashOrderBatch, type CashOrderTicket } from "@maxxing/wallet-core/cash-order";
+import { cashOrderFeesFit, cashOrderReview, checkCashOrderBatch, type CashOrderTicket } from "@maxxing/wallet-core/cash-order";
 import { tradePolicy } from "./trade-policy";
 
 export { approvalView, isSigningMethod, SIGNING_METHODS, USER_REJECTED, type ApprovalView, type SigningMethod } from "@maxxing/wallet-core/request-view";
@@ -90,8 +90,9 @@ export async function signCashOrderWithConsent(params: unknown, origin: string, 
   const { view, order, ticket } = cashOrderReview(input?.order, input?.summary, origin, wallet);
   const policy = await tradePolicy();
   const domain = (order as { domain?: { chainId?: unknown; verifyingContract?: unknown } } | null)?.domain;
+  // With no screen, the fees the site states must go where MAXXING's own policy says (cashOrderFeesFit); else the screen shows them.
   const quiet = Boolean(policy?.enabled && isMaxxingRouter(policy, Number(domain?.chainId), domain?.verifyingContract)
-    && useTradeAllowance(walletId, ticket.spendCents, policy.dailyCapUsd));
+    && cashOrderFeesFit(ticket, policy.feeWallets) && useTradeAllowance(walletId, ticket.spendCents, policy.dailyCapUsd));
   if (!quiet) {
     if (!(await ask(view))) throw Object.assign(new Error(USER_REJECTED), { code: USER_REJECTED_CODE });
     if (vault.activePlatformWalletId() !== walletId || !vault.platformWalletUnlocked()) throw new Error("WALLET_OPERATION_CANCELLED");

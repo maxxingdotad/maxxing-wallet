@@ -2,20 +2,22 @@
  * Which of the home site's requests are MAXXING trades, signed with no wallet screen (the way embedded wallets sign their own site's
  * actions). Only these count, and only when MAXXING's trade contracts say so:
  * - a MAXXING Router order (BuyOrder, LaunchOrder, PveLaunchOrder) on that chain's router, signed for this wallet;
- * - a gas-free batch (Calibur's SignedBatchedCall, for this account) whose every call is one of: an allowance of a token to one of
- *   Relay's contracts on that chain (never unlimited), a Relay deposit or call (`depositErc20`, `transferAndMulticall`), or a token
- *   transfer to MAXXING's fee wallet. It must carry a Relay call, and sends no coin;
+ * - a short-lived token permit (EIP-2612) from this wallet to that chain's router, for a set amount: the router pulls only from
+ *   its caller, so it serves only this wallet's own buy or sell;
+ * - a gas-free batch (Calibur's SignedBatchedCall, for this account) that pays one dollar coin through Relay, bound call by call
+ *   with the same rules every MAXXING wallet uses (relay-batch.ts), see recognizeBatch;
  * - with such a batch, the account's one-time gas-free upgrade to the reviewed contract (EIP-7702, ALLOWED_DELEGATE) on that chain.
  *
- * Anything else (a send or withdrawal, a transfer to anyone but the fee wallet, a contract the policy doesn't list, an unlimited
- * allowance, a message) is not a trade and shows the wallet screen. The policy comes from MAXXING's API, read by the wallet itself
- * (never handed over by the page), so a page cannot widen it.
+ * Anything else (a send or withdrawal, a transfer to anyone but the fee wallet, a contract the policy doesn't list, an allowance
+ * larger than the trade pulls, a batch paying a token that isn't a dollar coin, a message) is not a trade and shows the wallet
+ * screen. The policy comes from MAXXING's API, read by the wallet itself (never handed over by the page), so a page cannot widen it.
  *
- * Dollar coins a trade sends or allows (trade-spend.ts) count against a daily cap; over it, the trade shows the screen.
+ * What a trade can take out of the wallet counts against a daily cap in dollars; over it, the trade shows the screen.
  */
 import { decodeFunctionData, getAddress, isAddress, isHex, maxUint160, parseAbi, type Hex } from "viem";
 import { ALLOWED_DELEGATE } from "./signing";
-import { requestDollarSpend, type DollarSpend } from "./trade-spend";
+import { assertRelayBatch, type RelayBatchCall, type RelayBatchSummary } from "./relay-batch";
+import { cents, dollarToken, requestDollarSpend, type DollarSpend } from "./trade-spend";
 
 /** MAXXING's trade contracts and the admin's switch and cap, as the wallet window reads them from MAXXING (trade-policy.ts there). */
 export type TradePolicy = {
@@ -37,6 +39,10 @@ const RELAY_ABI = parseAbi([
   "function transferAndMulticall(address[] tokens, uint256[] amounts, (address target, bool allowFailure, uint256 value, bytes callData)[] calls, address refundTo, address nftRecipient, bytes metadata) payable",
 ]);
 const MAX_CAP_USD = 1_000_000;
+/** The highest trading fee rate MAXXING's fee settings accept (10%): fee shares above it are not a MAXXING quote's. */
+const MAX_FEE_BPS = 1_000n;
+/** The most a gas-free batch charges back for its gas, in dollars, paid to the fee wallet on top of the fee shares. */
+const GAS_CHARGE_MAX_USD = 2n;
 
 const address = (value: unknown): string | null => typeof value === "string" && isAddress(value) && BigInt(value) !== 0n ? getAddress(value) : null;
 const addresses = (value: unknown, max: number): string[] | null => {
@@ -86,35 +92,106 @@ function recognizeOrder(typed: Typed, wallet: string, policy: TradePolicy): bool
   return address(typed?.message?.[field]) === getAddress(wallet);
 }
 
-/** A gas-free trade batch for this account, every call one a trade makes (see the top of this file). */
-function recognizeBatch(typed: Typed, wallet: string, policy: TradePolicy): boolean {
+/** The longest a no-screen trade permit may stay valid: a trade's permit is used within minutes. */
+const PERMIT_MAX_SECONDS = 60 * 60;
+
+/**
+ * A token permit (EIP-2612) for a MAXXING Router trade: this wallet allows that chain's router a set amount, briefly. The router
+ * pulls tokens only from whoever calls it (the trader's own buy or sell), so the allowance can serve no one else's trade.
+ */
+function recognizePermit(typed: Typed, wallet: string, policy: TradePolicy, now: number): boolean {
+  const chainId = chainOf(typed?.domain);
+  if (typed?.primaryType !== "Permit" || !chainId || !address(typed?.domain?.verifyingContract)) return false;
+  const message = typed?.message ?? {};
+  if (address(message.owner) !== getAddress(wallet) || !isMaxxingRouter(policy, chainId, message.spender)) return false;
+  let value: bigint, deadline: bigint;
+  try { value = BigInt(message.value as string); deadline = BigInt(message.deadline as string); } catch { return false; }
+  return value > 0n && value < maxUint160 && deadline > BigInt(now) && deadline <= BigInt(now + PERMIT_MAX_SECONDS);
+}
+
+/** The token a Relay call pays with: a deposit's token, or the multicall's first. Null when the call isn't one of Relay's. */
+function relayToken(data: Hex): string | null {
+  try {
+    const decoded = decodeFunctionData({ abi: RELAY_ABI, data });
+    const args = decoded.args as readonly unknown[];
+    return address(decoded.functionName === "depositErc20" ? args[1] : (args[0] as readonly unknown[])[0]);
+  } catch { return null; }
+}
+
+/**
+ * A gas-free trade batch for this account, and what it can take out of the wallet; null for anything else. Every call is bound:
+ * - one token is paid, and it is a dollar coin the wallet knows on that chain (anything else can't be valued against the cap, so
+ *   it shows the screen);
+ * - the batch passes the shared rules (relay-batch.ts) with the policy's Relay contracts on that chain: allowances only to those,
+ *   transfers only to MAXXING's fee wallet, deposits only by this wallet of the paid token, no coin, no other contract;
+ * - it carries a Relay deposit or call; each allowance is for no more than the Relay calls pull (a whole-allowance deposit takes
+ *   exactly the allowance set just before it in this batch), so no allowance outlives the trade;
+ * - the fee wallet's transfers are at most MAXXING's highest fee rate of the trade plus the gas charge-back.
+ * What it can take is the transfers plus what Relay pulls, counted in cents against the daily cap.
+ */
+function recognizeBatch(typed: Typed, wallet: string, policy: TradePolicy): DollarSpend | null {
   const chainId = chainOf(typed?.domain);
   const network = chainId ? policy.networks[chainId] : undefined;
-  if (typed?.primaryType !== "SignedBatchedCall" || !network || !network.relay.length) return false;
+  if (!chainId || typed?.primaryType !== "SignedBatchedCall" || !network || !network.relay.length) return null;
   // Calibur signs as the account itself: the domain's contract is this wallet.
-  if (address(typed.domain?.verifyingContract) !== getAddress(wallet)) return false;
-  const calls = (typed.message?.batchedCall as { calls?: unknown } | undefined)?.calls;
-  if (!Array.isArray(calls) || calls.length === 0 || calls.length > 16) return false;
+  if (address(typed.domain?.verifyingContract) !== getAddress(wallet)) return null;
+  const raw = (typed.message?.batchedCall as { calls?: unknown } | undefined)?.calls;
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 16) return null;
   const relay = new Set(network.relay), fees = new Set(policy.feeWallets);
-  let relayCall = false;
-  for (const call of calls as { to?: unknown; value?: unknown; data?: unknown }[]) {
+  const calls: RelayBatchCall[] = [];
+  for (const call of raw as { to?: unknown; value?: unknown; data?: unknown }[]) {
     const to = address(call?.to), data = String(call?.data ?? "");
     let value: bigint;
-    try { value = BigInt((call?.value ?? 0) as string); } catch { return false; }
-    if (!to || value !== 0n || !isHex(data) || data.length < 10) return false;
-    if (relay.has(to)) {
-      try { decodeFunctionData({ abi: RELAY_ABI, data: data as Hex }); } catch { return false; }
-      relayCall = true;
-      continue;
-    }
-    let decoded;
-    try { decoded = decodeFunctionData({ abi: TOKEN_ABI, data: data as Hex }); } catch { return false; }
-    const [party, amount] = decoded.args as readonly [string, bigint];
-    if (decoded.functionName === "approve") {
-      if (!relay.has(getAddress(party)) || amount >= maxUint160) return false;
-    } else if (!fees.has(getAddress(party))) return false;
+    try { value = BigInt((call?.value ?? 0) as string); } catch { return null; }
+    if (!to || value !== 0n || !isHex(data) || data.length < 10) return null;
+    calls.push({ to, value, data: data as Hex });
   }
-  return relayCall;
+  // The one token the batch pays with: every call outside Relay's contracts is on it, or else the token Relay's call names.
+  const outside = new Set(calls.filter(call => !relay.has(call.to)).map(call => call.to));
+  if (outside.size > 1) return null;
+  const firstRelay = calls.find(call => relay.has(call.to));
+  const token = outside.size ? [...outside][0]! : firstRelay ? relayToken(firstRelay.data) : null;
+  const coin = token ? dollarToken(chainId, token) : null;
+  if (!token || !coin) return null;
+  // Transfers the batch may make: only to MAXXING's fee wallet (any other transfer then fails the shared rules).
+  const transfers: { recipient: string; amountRaw: string }[] = [];
+  for (const call of calls) {
+    if (call.to !== token) continue;
+    try {
+      const decoded = decodeFunctionData({ abi: TOKEN_ABI, data: call.data });
+      const [party, amount] = decoded.args as readonly [string, bigint];
+      if (decoded.functionName === "transfer" && fees.has(getAddress(party))) transfers.push({ recipient: party, amountRaw: amount.toString() });
+    } catch { return null; }
+  }
+  let summary: RelayBatchSummary;
+  try {
+    summary = assertRelayBatch(calls, wallet, { token, amountRaw: (2n ** 256n - 1n).toString(), relayContracts: network.relay, transfers });
+  } catch { return null; }
+  // Allowances bound to what the Relay calls pull.
+  const allowance = new Map<string, bigint>();
+  let relayCall = false, explicit = 0n, whole = 0n, spare = 0n;
+  for (const step of summary.steps) {
+    if (step.kind === "approve") {
+      if (step.amount >= maxUint160) return null;
+      spare += allowance.get(step.spender) ?? 0n;
+      allowance.set(step.spender, step.amount);
+    } else if (step.kind === "deposit" && step.amount === null) {
+      const set = allowance.get(step.contract);
+      if (set === undefined) return null;
+      whole += set;
+      allowance.delete(step.contract);
+      relayCall = true;
+    } else if (step.kind === "deposit" || step.kind === "multicall") {
+      explicit += step.amount!;
+      relayCall = true;
+    }
+  }
+  for (const left of allowance.values()) spare += left;
+  if (!relayCall || spare > explicit) return null;
+  const pulled = explicit + whole, fee = summary.transferred;
+  const gasCharge = GAS_CHARGE_MAX_USD * 10n ** BigInt(coin.decimals);
+  if (fee * 10_000n > (pulled + fee) * MAX_FEE_BPS + gasCharge * 10_000n) return null;
+  return { cents: cents(pulled + fee, coin.decimals), unbounded: false };
 }
 
 /** The account's one-time upgrade with a trade batch: only to the reviewed contract, only on the batch's chain. */
@@ -135,14 +212,17 @@ export function recognizeTrade(method: string, params: unknown, wallet: { evm: s
   if (method === "evm.signTypedData") {
     const typed = params as Typed;
     if (recognizeOrder(typed, wallet.evm, policy)) return { spend: { cents: 0n, unbounded: false } };
-    if (recognizeBatch(typed, wallet.evm, policy)) return { spend: requestDollarSpend("evm.signTypedData", typed, wallet) };
-    return null;
+    // A permit of a dollar coin (a buy) counts against the daily cap; a permit of the token being sold moves no dollars.
+    if (recognizePermit(typed, wallet.evm, policy, Math.floor(Date.now() / 1000))) return { spend: requestDollarSpend("evm.signTypedData", typed, wallet) };
+    const spend = recognizeBatch(typed, wallet.evm, policy);
+    return spend ? { spend } : null;
   }
   if (method === "evm.signGaslessTrade") {
     const input = params as { batch?: unknown; authorization?: unknown } | null;
     const typed = (input?.batch ?? null) as Typed;
-    if (!recognizeBatch(typed, wallet.evm, policy) || !recognizeUpgrade(input?.authorization, chainOf(typed?.domain))) return null;
-    return { spend: requestDollarSpend("evm.signTypedData", typed, wallet) };
+    const spend = recognizeBatch(typed, wallet.evm, policy);
+    if (!spend || !recognizeUpgrade(input?.authorization, chainOf(typed?.domain))) return null;
+    return { spend };
   }
   return null;
 }
