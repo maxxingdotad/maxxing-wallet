@@ -19,8 +19,8 @@ are used there to sign. MAXXING has no copy of them and cannot restore them.
 - **Keys never leave your device.** The phrase is encrypted in your browser with AES-256-GCM. It opens with your password, an optional
   passkey, or a non-extractable device key while you stay signed in. No secret is ever sent; every request the wallet makes is listed in
   [Self-custody](docs/SELF-CUSTODY.md#what-leaves-your-device).
-- **You approve every signature.** By default, every request from every site opens the wallet's approval screen, and what is
-  signed is exactly what the screen showed.
+- **An embedded wallet for maxxing.ad, a screen for everyone else.** maxxing.ad signs with your open wallet directly and shows its
+  own confirmations. Every other site's request opens the wallet's approval screen, and what is signed is exactly what it showed.
 - **Tests enforce it.** The no-leak tests run the wallet's full lifecycle with the network and console trapped. They fail if a
   phrase, key or password shows up in a request, in the console or in readable form in storage.
 - **What still depends on MAXXING is written down.** The trust points are listed in

@@ -5,7 +5,7 @@ import * as signing from "@maxxing/wallet-core/signing";
 import { walletState } from "./state";
 import { closeScreens, openApproval, openScreen, SCREENS } from "./ui/screens";
 import * as approvals from "@maxxing/wallet-core/approvals";
-import { dropHeldOrders, isSigningMethod, resetQuietSignIn, signCashOrderWithConsent, signGaslessWithConsent, signInWithConsent, signWithConsent, type SigningMethod } from "./consent";
+import { dropHeldOrders, isSigningMethod, resetQuietSignIn, signCashOrderWithConsent, signGaslessWithConsent, signInWithConsent, signWithConsent, type ApprovalView, type SigningMethod } from "./consent";
 import { authDomainFor } from "./first-party";
 
 const AUTH_DOMAIN = authDomainFor({ VITE_AUTH_DOMAIN: import.meta.env?.VITE_AUTH_DOMAIN as string | undefined, DEV: Boolean(import.meta.env?.DEV) });
@@ -13,8 +13,16 @@ const AUTH_DOMAIN = authDomainFor({ VITE_AUTH_DOMAIN: import.meta.env?.VITE_AUTH
 type Handler = (params: any) => unknown;
 const setVisible = (visible: boolean) => announce({ protocol: WALLET_PROTOCOL, v: WALLET_PROTOCOL_VERSION, event: "visible", visible });
 
+/**
+ * The wallet's approval screen, per app. MAXXING's own site (the built-in app) gets none: it is MAXXING's embedded wallet and the
+ * site shows its own confirmations, so every request it makes signs straight away once the checks in ./consent pass (unlocked
+ * wallet, the request read and normalised, a sign-in only for MAXXING's own domain). Any other app sees the screen.
+ */
+const HOME_APP = "maxxing";
+const askFor = (appId: string) => appId === HOME_APP ? async () => true : (view: ApprovalView) => openApproval(view, setVisible);
+
 const withConsent = (method: SigningMethod, params: unknown, origin: string, appId: string) =>
-  signWithConsent(method, params, origin, view => openApproval(view, setVisible), shown => handlers[method]!(shown), appId);
+  signWithConsent(method, params, origin, askFor(appId), shown => handlers[method]!(shown), appId);
 
 /**
  * Every call an app may make. Anything not listed is refused. Creating, unlocking, backing up and restoring
@@ -90,12 +98,12 @@ window.addEventListener("message", async event => {
   parentOrigin = event.origin;
   try {
     const result = await (request.method === "session.signIn"
-      ? signInWithConsent(request.params, event.origin, app.id, AUTH_DOMAIN, view => openApproval(view, setVisible),
+      ? signInWithConsent(request.params, event.origin, app.id, AUTH_DOMAIN, askFor(app.id),
         { evm: message => signing.evmSignMessage({ message }), solana: bytes => signing.solanaSignBytes({ bytes }) })
       : request.method === "evm.signCashOrder"
-      ? signCashOrderWithConsent(request.params, event.origin, app.id, view => openApproval(view, setVisible), typed => signing.evmSignTypedData(typed as never))
+      ? signCashOrderWithConsent(request.params, event.origin, app.id, askFor(app.id), typed => signing.evmSignTypedData(typed as never))
       : request.method === "evm.signGaslessTrade"
-      ? signGaslessWithConsent(request.params, event.origin, view => openApproval(view, setVisible),
+      ? signGaslessWithConsent(request.params, event.origin, askFor(app.id),
         { typed: typed => signing.evmSignTypedData(typed as never), authorization: auth => signing.evmSignAuthorization(auth as never) }, app.id)
       : isSigningMethod(request.method) ? withConsent(request.method, request.params, event.origin, app.id) : handler(request.params));
     reply({ ok: true, result });

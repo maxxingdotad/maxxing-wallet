@@ -18,7 +18,7 @@
  */
 import { decodeFunctionData, getAddress, isAddress, isHex, maxUint160, parseAbi, type Hex } from "viem";
 import { ALLOWED_DELEGATE } from "./signing";
-import { assertRelayBatch, type RelayBatchCall, type RelayBatchSummary } from "./relay-batch";
+import { assertRelayBatch, claimStep, type RelayBatchCall, type RelayBatchSummary } from "./relay-batch";
 import { cents, dollarToken, requestDollarSpend, type DollarSpend } from "./trade-spend";
 
 /** MAXXING's trade contracts and the admin's switch and cap, as the wallet window reads them from MAXXING (trade-policy.ts there). */
@@ -31,7 +31,24 @@ export type TradePolicy = {
   feeWallets: string[];
   /** Per EVM chain id: the MAXXING Router(s), and Relay's depository and approval proxies. */
   networks: Record<number, { routers: string[]; relay: string[] }>;
+  /**
+   * Per EVM chain id: the pair coins MAXXING prices (cbBTC, WETH, stock tokens…), by address, with decimals and dollars per whole
+   * coin. A batch paying one of them (a sale or claim going on to Cash) counts against the daily cap at that price.
+   */
+  prices: Record<number, Record<string, { decimals: number; usd: number }>>;
 };
+
+const MAX_PRICED_COINS = 64;
+/** The paid token in dollars: a dollar coin the wallet knows, or a pair coin the policy prices. Null for anything else. */
+function pricedToken(policy: TradePolicy, chainId: number, token: string): { decimals: number; centsOf: (amount: bigint) => bigint } | null {
+  const coin = dollarToken(chainId, token);
+  if (coin) return { decimals: coin.decimals, centsOf: amount => cents(amount, coin.decimals) };
+  const priced = policy.prices[chainId]?.[getAddress(token)];
+  if (!priced) return null;
+  // Micro-dollars per whole coin; a fraction of a cent counts as a cent, like dollar coins.
+  const micros = BigInt(Math.ceil(priced.usd * 1e6)), unit = 10n ** BigInt(priced.decimals) * 10_000n;
+  return { decimals: priced.decimals, centsOf: amount => (amount * micros + unit - 1n) / unit };
+}
 
 const ORDER_SIGNER: Record<string, "trader" | "creator"> = { BuyOrder: "trader", LaunchOrder: "creator", PveLaunchOrder: "creator" };
 const TOKEN_ABI = parseAbi(["function approve(address spender, uint256 amount) returns (bool)", "function transfer(address to, uint256 amount) returns (bool)"]);
@@ -55,7 +72,7 @@ const addresses = (value: unknown, max: number): string[] | null => {
 
 /** The policy as the API sent it, or null when it isn't exactly that shape (every trade then shows the screen). */
 export function parseTradePolicy(raw: unknown): TradePolicy | null {
-  const value = raw as { enabled?: unknown; dailyCapUsd?: unknown; feeWallets?: unknown; networks?: unknown } | null;
+  const value = raw as { enabled?: unknown; dailyCapUsd?: unknown; feeWallets?: unknown; networks?: unknown; prices?: unknown } | null;
   if (!value || typeof value !== "object" || typeof value.enabled !== "boolean") return null;
   const cap = Number(value.dailyCapUsd);
   if (!Number.isFinite(cap) || cap < 0 || cap > MAX_CAP_USD) return null;
@@ -69,7 +86,25 @@ export function parseTradePolicy(raw: unknown): TradePolicy | null {
     if (!Number.isSafeInteger(chainId) || !routers || !relay) return null;
     networks[chainId] = { routers, relay };
   }
-  return { enabled: value.enabled, dailyCapUsd: cap, feeWallets, networks };
+  // Prices are optional (an older API sends none): a pair coin with no price then shows the screen, as before.
+  const prices: TradePolicy["prices"] = {};
+  if (value.prices !== undefined) {
+    if (!value.prices || typeof value.prices !== "object") return null;
+    for (const [key, entry] of Object.entries(value.prices as Record<string, unknown>)) {
+      const chainId = Number(/^eip155:([1-9]\d{0,15})$/.exec(key)?.[1]);
+      if (!Number.isSafeInteger(chainId) || !entry || typeof entry !== "object") return null;
+      const coins = Object.entries(entry as Record<string, unknown>);
+      if (coins.length > MAX_PRICED_COINS) return null;
+      const list: Record<string, { decimals: number; usd: number }> = {};
+      for (const [token, item] of coins) {
+        const coin = address(token), decimals = Number((item as { decimals?: unknown })?.decimals), usd = Number((item as { usd?: unknown })?.usd);
+        if (!coin || !Number.isInteger(decimals) || decimals < 0 || decimals > 36 || !Number.isFinite(usd) || usd <= 0 || usd > 1e9) return null;
+        list[coin] = { decimals, usd };
+      }
+      prices[chainId] = list;
+    }
+  }
+  return { enabled: value.enabled, dailyCapUsd: cap, feeWallets, networks, prices };
 }
 
 const chainOf = (domain: { chainId?: unknown } | undefined) => {
@@ -195,12 +230,17 @@ function recognizeBatch(typed: Typed, wallet: string, policy: TradePolicy): Doll
     if (!to || value !== 0n || !isHex(data) || data.length < 10) return null;
     calls.push({ to, value, data: data as Hex });
   }
+  // A reward claim may lead the batch (relay-batch.ts claimStep): its proceeds go on to Cash, or pay the gas charge, in the same batch.
+  let claims = 0;
+  while (claims < calls.length && claims < 4 && !relay.has(calls[claims]!.to) && claimStep(calls[claims]!, getAddress(wallet) as Hex)) claims++;
+  const paying = calls.slice(claims);
+  if (!paying.length) return null;
   // The one token the batch pays with: every call outside Relay's contracts is on it, or else the token Relay's call names.
-  const outside = new Set(calls.filter(call => !relay.has(call.to)).map(call => call.to));
+  const outside = new Set(paying.filter(call => !relay.has(call.to)).map(call => call.to));
   if (outside.size > 1) return null;
-  const firstRelay = calls.find(call => relay.has(call.to));
+  const firstRelay = paying.find(call => relay.has(call.to));
   const token = outside.size ? [...outside][0]! : firstRelay ? relayToken(firstRelay.data) : null;
-  const coin = token ? dollarToken(chainId, token) : null;
+  const coin = token ? pricedToken(policy, chainId, token) : null;
   if (!token || !coin) return null;
   // Transfers the batch may make: only to MAXXING's fee wallet (any other transfer then fails the shared rules).
   const transfers: { recipient: string; amountRaw: string }[] = [];
@@ -214,7 +254,7 @@ function recognizeBatch(typed: Typed, wallet: string, policy: TradePolicy): Doll
   }
   let summary: RelayBatchSummary;
   try {
-    summary = assertRelayBatch(calls, wallet, { token, amountRaw: (2n ** 256n - 1n).toString(), relayContracts: network.relay, transfers });
+    summary = assertRelayBatch(calls, wallet, { token, amountRaw: (2n ** 256n - 1n).toString(), relayContracts: network.relay, transfers, claims: claims > 0 });
   } catch { return null; }
   // Allowances bound to what the Relay calls pull.
   const allowance = new Map<string, bigint>();
@@ -236,11 +276,17 @@ function recognizeBatch(typed: Typed, wallet: string, policy: TradePolicy): Doll
     }
   }
   for (const left of allowance.values()) spare += left;
-  if (!relayCall || spare > explicit) return null;
-  const pulled = explicit + whole, fee = summary.transferred;
-  const gasCharge = GAS_CHARGE_MAX_USD * 10n ** BigInt(coin.decimals);
-  if (fee * 10_000n > (pulled + fee) * MAX_FEE_BPS + gasCharge * 10_000n) return null;
-  return { cents: cents(pulled + fee, coin.decimals), unbounded: false };
+  const pulled = explicit + whole, fee = summary.transferred, feeCents = coin.centsOf(fee);
+  // A claim whose payout is already Cash stays where it landed: the batch is the claim and its gas charge, nothing through Relay.
+  if (!relayCall) {
+    if (!claims || spare > 0n || pulled > 0n || feeCents > GAS_CHARGE_MAX_USD * 100n) return null;
+    return { cents: feeCents, unbounded: false };
+  }
+  if (spare > explicit) return null;
+  // Fee shares up to MAXXING's highest rate of the trade, plus the gas charge-back (at most GAS_CHARGE_MAX_USD).
+  const allowedCents = coin.centsOf((pulled + fee) * MAX_FEE_BPS / 10_000n) + GAS_CHARGE_MAX_USD * 100n;
+  if (feeCents > allowedCents) return null;
+  return { cents: coin.centsOf(pulled + fee), unbounded: false };
 }
 
 /** The account's one-time upgrade with a trade batch: only to the reviewed contract, only on the batch's chain. */

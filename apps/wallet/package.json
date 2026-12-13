@@ -1,8 +1,8 @@
 {
   "name": "@maxxing/wallet-frame",
   "private": true,
-  "version": "1.4.2",
-  "description": "The MAXXING wallet window at wallet.maxxing.ad: the pages that hold your wallet, ask for your password or passkey and show every request before you sign.",
+  "version": "1.4.3",
+  "description": "The MAXXING wallet window at wallet.maxxing.ad: the pages that hold your wallet, ask for your password or passkey, sign MAXXING's own requests directly and show other apps' requests before you sign.",
   "license": "BUSL-1.1",
   "repository": {
     "type": "git",

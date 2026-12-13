@@ -22,6 +22,11 @@ export type RelayBatchExpectation = {
   relayContracts: string[];
   /** The exact `token` transfers allowed (a send's recipient, each fee share). Nothing else may be transferred. */
   transfers: { recipient: string; amountRaw: string }[];
+  /**
+   * A reward claim may lead the batch: MAXXING's claim calls only (see claimStep), each paying this wallet, before any other call.
+   * They move nothing out of the wallet; what they pay in is what the Relay calls after them may pull.
+   */
+  claims?: boolean;
 };
 
 export type RelayBatchCall = { to: string; value: bigint; data: Hex };
@@ -31,7 +36,8 @@ export type RelayBatchStep =
   | { kind: "approve"; spender: Address; amount: bigint }
   | { kind: "transfer"; recipient: Address; amount: bigint }
   | { kind: "deposit"; contract: Address; amount: bigint | null }
-  | { kind: "multicall"; contract: Address; amount: bigint };
+  | { kind: "multicall"; contract: Address; amount: bigint }
+  | { kind: "claim"; contract: Address };
 
 export type RelayBatchSummary = { token: Address; steps: RelayBatchStep[]; transferred: bigint; approved: bigint; pulled: bigint };
 
@@ -42,7 +48,34 @@ const relayAbi = parseAbi([
   "function transferAndMulticall(address[] tokens,uint256[] amounts,(address target,bool allowFailure,uint256 value,bytes callData)[] calls,address refundTo,address nftRecipient,bytes metadata) payable",
 ]);
 
-export const refuseRelayBatch = (why: string): never => { throw new Error(`RELAY_SIGN_REFUSED:BATCH_${why}`); };
+/**
+ * MAXXING's reward claims, and only these: the fee ledger's `claimQuote(s)` and a market module's `claimAll`, each paying `to` this
+ * wallet; a creator lock box's `claim()` and a Social Handle market's `payCreator()`, which anyone may call and which pay only the
+ * creator or verified payout account the contract holds. None sends value or grants anything, so the worst an unknown contract
+ * with the same function can do is what it could do with no call at all.
+ */
+const claimAbi = parseAbi([
+  "function claimQuote(address quote,address to)",
+  "function claimQuotes(address[] quotes,address to)",
+  "function claimAll(address to)",
+  "function claim()",
+  "function payCreator()",
+]);
+
+/** A leading claim call of this wallet, or null for anything that isn't exactly one. */
+export function claimStep(call: RelayBatchCall, wallet: Address): RelayBatchStep | null {
+  if (call.value !== 0n) return null;
+  let decoded;
+  try { decoded = decodeFunctionData({ abi: claimAbi, data: call.data }); } catch { return null; }
+  const again = encodeFunctionData({ abi: claimAbi, functionName: decoded.functionName, args: decoded.args } as Parameters<typeof encodeFunctionData>[0]);
+  if (again.toLowerCase() !== call.data.toLowerCase()) return null;
+  const args = (decoded.args ?? []) as readonly unknown[];
+  const to = decoded.functionName === "claimQuote" || decoded.functionName === "claimQuotes" ? args[1] : decoded.functionName === "claimAll" ? args[0] : wallet;
+  if (getAddress(to as string) !== wallet) return null;
+  return { kind: "claim", contract: getAddress(call.to) };
+}
+
+export const refuseRelayBatch =(why: string): never => { throw new Error(`RELAY_SIGN_REFUSED:BATCH_${why}`); };
 const refuse = refuseRelayBatch;
 const amount = (value: unknown) => typeof value === "string" && /^(0|[1-9]\d{0,77})$/.test(value) && BigInt(value) < 2n ** 256n ? BigInt(value) : refuse("EXPECTATION");
 const account = (value: unknown) => {
@@ -70,10 +103,14 @@ export function assertRelayBatch(calls: readonly RelayBatchCall[], owner: string
   if (cap === 0n || relay.has(token) || relay.has(wallet)) return refuse("EXPECTATION");
   const open = expectation.transfers.map(item => ({ recipient: account(item.recipient), amountRaw: amount(item.amountRaw) }));
   const steps: RelayBatchStep[] = [];
-  let transferred = 0n, approved = 0n, pulled = 0n;
+  let transferred = 0n, approved = 0n, pulled = 0n, leading = true;
   for (const call of calls) {
     if (call.value !== 0n) return refuse("NATIVE_VALUE");
     const to = getAddress(call.to);
+    // A reward claim, only before anything else and only when the caller expects one; never on the paid token or a Relay contract.
+    const claim = expectation.claims && leading && to !== token && !relay.has(to) && to !== wallet ? claimStep(call, wallet) : null;
+    if (claim) { steps.push(claim); continue; }
+    leading = false;
     if (to === token) {
       const decoded = exact(tokenAbi, call.data, "TOKEN_CALL");
       const [who, value] = decoded.args as readonly [Address, bigint];

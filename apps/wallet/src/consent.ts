@@ -1,5 +1,7 @@
 /**
- * What the hidden frame does before it signs a request from the home site (maxxing.ad). MAXXING trades (buys, sells, launches:
+ * The checks every request passes before the frame signs it. Which requests get the approval screen is decided by the `ask` each
+ * caller passes: main.ts approves straight away for MAXXING's own site (its embedded wallet) and shows the screen for any other
+ * app. The rules below say when the screen may be skipped even for an app that sees it. MAXXING trades (buys, sells, launches:
  * @maxxing/wallet-core/trade-autosign) sign with no screen, the way an embedded wallet signs its own site's actions, unless the user
  * chose "Ask me before every trade" or the day's trades would pass MAXXING's daily cap. Everything else is shown and approved first:
  * sends and withdrawals, any signature the wallet doesn't recognize as a trade, every other app. MAXXING's own sign-in
